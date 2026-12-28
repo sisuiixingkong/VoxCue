@@ -1,0 +1,47 @@
+# Dependencies & build output
+node_modules/
+dist/
+dist-electron/
+
+# Local runtime state, caches, and user settings
+.appdata/
+.cache/
+cache/
+work/
+output/
+
+# Models & optional external runtimes / binaries
+models/
+qwen3-aligner/
+bin/
+
+# Python caches
+sidecars/__pycache__/
+__pycache__/
+*.pyc
+*.pyo
+
+# Media, subtitles, and model weights
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.mkv
+*.mp4
+*.mov
+*.avi
+*.webm
+*.ass
+*.srt
+*.gguf
+*.bin
+*.pt
+*.onnx
+*.safetensors
+
+# Logs & OS metadata
+*.log
+desktop.ini
+.DS_Store
+Thumbs.db

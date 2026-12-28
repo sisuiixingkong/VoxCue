@@ -1,0 +1,85 @@
+# VoxCue 声轴
+
+一款面向桌面端的开源免费、本地运行的 **中 / 英 / 日 / 混说 AI 智能打轴工具**（Electron + React + `speech.cpp` + 可插拔强制对齐），主打简单易用、离线可用、不占 C 盘。
+
+## 核心特性
+
+- **中英日三语 + 混说路由**
+  - **日语 (`ja`)**：默认 `Haas-ja v1.5` + 分句预处理 + 精对齐校准，针对番剧短感叹词与 BGM 场景优化。
+  - **英语 (`en`)**：默认 `Parakeet-TDT v3`，5.1/7.1 环绕声自动提取中置人声轨（固定增益，避免静音抽搐与幻觉）。
+  - **中文 (`zh`) / 混说 (`auto`)**：默认两阶段 `Silero VAD` → 批量 `Qwen3-ASR 0.6B`，自动跳过纯静音与纯音乐；另支持可选本地极速 `FunASR Paraformer-zh`。
+- **可插拔强制对齐架构**
+  - 默认内置极速直通模式与可自动启停的 `Qwen3-ForcedAligner-0.6B` 本地 HTTP 侧车（支持导入 `.txt / .srt / .ass` 台本一字不改贴轴）。
+  - 预留外部扩展接口，可按需挂载 `nyra-forced-aligner` 等第三方对齐插件（不打包进主程序）。
+- **后期级工作台体验**
+  - 深色无边框一体化标题栏与 Canvas 时间尺波形播放器（支持拖拽定位、倍速、音量记忆、句级试听、空格播停）。
+  - 批量队列（多选文件或导入整季文件夹）、MKV 多音轨检测与选择、按视频分辨率自动缩放 ASS 样式、同目录防覆盖保存、纯空轴导出。
+  - 模型与缓存统一保存在软件目录或自定义目录，避免写入系统盘（`C:\`）。
+
+## 开源与许可说明
+
+主程序与核心依赖均采用商用友好开源协议：
+
+| 模块 | 协议 | 说明 |
+| --- | --- | --- |
+| VoxCue 声轴 主程序 | MIT | Electron + React + TypeScript |
+| Haas-ja v1.5 | Apache-2.0 | 日语语音识别 |
+| Parakeet-TDT 0.6B v3 | CC-BY-4.0 | 英语语音识别 |
+| Qwen3-ASR 0.6B / Qwen3-ForcedAligner-0.6B | Apache-2.0 | 中文/多语识别与精对齐 |
+| Silero VAD | MIT | 人声活动检测 |
+| FunASR Paraformer-zh（可选） | MIT / Apache-2.0 | 中文极速备选引擎 |
+
+> 注：可选外部插件 `nyra-forced-aligner` 仅以扩展接口形式预留，不包含在本仓库中。
+
+## 环境要求
+
+- Windows 10 / 11（64 位）
+- [Node.js](https://nodejs.org/) >= 20
+- [speech.cpp](https://github.com/nyosegawa/speech.cpp)（将 `speech.exe` 放入 `bin/` 目录或加入系统 `PATH`）
+- [FFmpeg](https://ffmpeg.org/)（将 `ffmpeg.exe` 与 `ffprobe.exe` 放入 `bin/` 目录或加入系统 `PATH`）
+- **可选精对齐引擎**：在软件内「设置 → 自定义 Qwen3 目录」指向本地 `Qwen3-ForcedAligner-0.6B` 环境（默认 `qwen3-aligner/`）。
+
+## 快速开始
+
+```bash
+git clone https://github.com/sisuiixingkong/VoxCue.git
+cd VoxCue
+npm install
+npm start
+```
+
+也可以在首次构建完成后，直接双击 `启动 VoxCue 声轴.bat` 启动（自动将 Electron / npm 缓存与模型目录限制在程序目录内）。
+
+### 命令行模式（可选）
+
+```bash
+bun run core/pipeline.ts --input "path/to/video.mkv" --lang ja --out "path/to/output.ass"
+```
+
+查看全部参数：
+
+```bash
+bun run core/pipeline.ts --help
+```
+
+## 目录结构
+
+```text
+├── core/                  # 核心管线：音频提取、切片、ASR、ASS/SRT 导出与对齐接口
+│   └── aligner/           # 可插拔强制对齐插件契约与注册表
+├── electron/              # Electron 主进程、IPC 与 preload 桥接
+├── sidecars/              # 可选本地 Python 侧车（Qwen3-ForcedAligner / FunASR）
+├── src/                   # React 前端界面（波形校轴、队列、设置与模型管理）
+├── 启动 VoxCue 声轴.bat    # Windows 便携启动脚本
+└── package.json
+```
+
+## 常用脚本
+
+- `npm run typecheck` — TypeScript 类型检查
+- `npm run build` — 构建 Electron 主进程与前端静态资源
+- `npm start` — 构建并启动桌面应用
+
+## 许可证
+
+[MIT License](./LICENSE)

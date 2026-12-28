@@ -4,8 +4,10 @@ import type {
   AudioTrackInfo,
   ChunkingMode,
   DeviceInfo,
+  EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  ManagedEngineId,
   ModelCatalogItem,
   ModelPullProgress,
   ProgressEvent,
@@ -33,6 +35,8 @@ export interface AutoSubApi {
   saveSettings: (next: AppSettings) => Promise<AppSettings>;
   getQwen3Status: () => Promise<Qwen3SidecarStatus>;
   getFunAsrStatus: () => Promise<FunAsrStatus>;
+  installEngine: (engine: ManagedEngineId) => Promise<{ ok: boolean }>;
+  cancelEngineInstall: (engine: ManagedEngineId) => Promise<void>;
   pickMedia: () => Promise<string | null>;
   pickMediaBatch: () => Promise<string[]>;
   pickMediaFolder: () => Promise<string[]>;
@@ -83,6 +87,7 @@ export interface AutoSubApi {
   }) => Promise<{ ok: boolean; path: string }>;
   onPipelineProgress: (cb: (ev: ProgressEvent) => void) => () => void;
   onModelPullProgress: (cb: (ev: ModelPullProgress) => void) => () => void;
+  onEngineInstallProgress: (cb: (ev: EngineInstallProgress) => void) => () => void;
 }
 
 const api: AutoSubApi = {
@@ -91,6 +96,8 @@ const api: AutoSubApi = {
   saveSettings: (next) => ipcRenderer.invoke('settings:save', next),
   getQwen3Status: () => ipcRenderer.invoke('qwen3:status'),
   getFunAsrStatus: () => ipcRenderer.invoke('funasr:status'),
+  installEngine: (engine) => ipcRenderer.invoke('engines:install', engine),
+  cancelEngineInstall: (engine) => ipcRenderer.invoke('engines:cancelInstall', engine),
   pickMedia: () => ipcRenderer.invoke('dialog:pickMedia'),
   pickMediaBatch: () => ipcRenderer.invoke('dialog:pickMediaBatch'),
   pickMediaFolder: () => ipcRenderer.invoke('dialog:pickMediaFolder'),
@@ -124,6 +131,11 @@ const api: AutoSubApi = {
     const handler = (_e: unknown, ev: ModelPullProgress) => cb(ev);
     ipcRenderer.on('models:pull-progress', handler);
     return () => ipcRenderer.removeListener('models:pull-progress', handler);
+  },
+  onEngineInstallProgress: (cb) => {
+    const handler = (_e: unknown, ev: EngineInstallProgress) => cb(ev);
+    ipcRenderer.on('engines:install-progress', handler);
+    return () => ipcRenderer.removeListener('engines:install-progress', handler);
   },
 };
 

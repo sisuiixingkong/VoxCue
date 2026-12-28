@@ -22,8 +22,10 @@ import type {
   AudioTrackInfo,
   ChunkingMode,
   DeviceInfo,
+  EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  ManagedEngineId,
   ModelPullProgress,
   ProgressEvent,
   Qwen3SidecarStatus,
@@ -175,6 +177,9 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [pullProgress, setPullProgress] = useState<Record<string, ModelPullProgress>>({});
+  const [engineInstallProgress, setEngineInstallProgress] = useState<
+    Partial<Record<ManagedEngineId, EngineInstallProgress>>
+  >({});
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [wavPath, setWavPath] = useState<string>('');
@@ -241,9 +246,13 @@ export default function App() {
     const offPull = window.autosub.onModelPullProgress((ev) => {
       setPullProgress((prev) => ({ ...prev, [ev.model]: ev }));
     });
+    const offEngine = window.autosub.onEngineInstallProgress((ev) => {
+      setEngineInstallProgress((prev) => ({ ...prev, [ev.engine]: ev }));
+    });
     return () => {
       offPipe();
       offPull();
+      offEngine();
     };
   }, [refreshAligners]);
 
@@ -1229,7 +1238,9 @@ export default function App() {
         funasrStatus={funasrStatus}
         onClose={() => setModelsOpen(false)}
         onSettingsChange={handleSaveSettings}
+        onEnginesChanged={refreshAligners}
         pullProgress={pullProgress}
+        engineInstallProgress={engineInstallProgress}
       />
 
       <SettingsDialog

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   DownloadMirror,
+  EngineInstallProgress,
   FunAsrStatus,
+  ManagedEngineId,
   ModelCatalogItem,
   ModelPullProgress,
   Qwen3SidecarStatus,
@@ -16,7 +18,9 @@ interface ModelManagerDialogProps {
   funasrStatus: FunAsrStatus | null;
   onClose: () => void;
   onSettingsChange: (next: AppSettings) => Promise<void>;
+  onEnginesChanged: () => Promise<void>;
   pullProgress: Record<string, ModelPullProgress>;
+  engineInstallProgress: Partial<Record<ManagedEngineId, EngineInstallProgress>>;
 }
 
 export default function ModelManagerDialog({
@@ -26,7 +30,9 @@ export default function ModelManagerDialog({
   funasrStatus,
   onClose,
   onSettingsChange,
+  onEnginesChanged,
   pullProgress,
+  engineInstallProgress,
 }: ModelManagerDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
@@ -36,6 +42,7 @@ export default function ModelManagerDialog({
   const [proxyUrl, setProxyUrl] = useState(settings.proxyUrl);
   const [busyModel, setBusyModel] = useState<string | null>(null);
   const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [installingEngine, setInstallingEngine] = useState<ManagedEngineId | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -126,6 +133,34 @@ export default function ModelManagerDialog({
       setStatusMsg({ type: 'err', text: String(err instanceof Error ? err.message : err) });
     } finally {
       setBusyModel(null);
+    }
+  };
+
+  const handleInstallEngine = async (engine: ManagedEngineId) => {
+    setInstallingEngine(engine);
+    setStatusMsg(null);
+    try {
+      const next: AppSettings = {
+        ...settings,
+        modelDir: modelDir.trim(),
+        cacheDir: cacheDir.trim(),
+        downloadMirror,
+        proxyUrl: proxyUrl.trim(),
+      };
+      await onSettingsChange(next);
+      await window.autosub.installEngine(engine);
+      await onEnginesChanged();
+      setStatusMsg({
+        type: 'ok',
+        text:
+          engine === 'qwen3'
+            ? 'Qwen3-ForcedAligner-0.6B 已一键安装并就绪！'
+            : 'FunASR Paraformer-zh 已一键安装并就绪！',
+      });
+    } catch (err) {
+      setStatusMsg({ type: 'err', text: String(err instanceof Error ? err.message : err) });
+    } finally {
+      setInstallingEngine(null);
     }
   };
 
@@ -276,10 +311,57 @@ export default function ModelManagerDialog({
                 <span className="tag">MIT / Apache-2.0</span>
               </div>
               <div className="field-hint" style={{ marginTop: 4 }}>
-                存放位置：{funasrStatus?.modelDir ?? `${settings.modelDir}\\funasr`}（极速非自回归，自带精准字级时间戳）
+                存放位置：{funasrStatus?.modelDir ?? `${settings.modelDir}\\funasr`}（魔搭国内源免代理，与下方 Qwen3 共用独立环境且不占 C 盘）
               </div>
             </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {installingEngine === 'funasr' ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void window.autosub.cancelEngineInstall('funasr')}
+                >
+                  取消
+                </button>
+              ) : !funasrStatus?.installed ? (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  disabled={busyModel !== null || installingEngine !== null}
+                  onClick={() => void handleInstallEngine('funasr')}
+                >
+                  <Download size={13} /> 一键安装
+                </button>
+              ) : null}
+            </div>
           </div>
+          {installingEngine === 'funasr' && (
+            <div className="progress-box">
+              <progress
+                className="app-progress"
+                value={
+                  engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
+                    ? engineInstallProgress.funasr.percent
+                    : undefined
+                }
+                max={100}
+                aria-label="安装 FunASR Paraformer-zh"
+              />
+              <div className="progress-meta" role="status" aria-live="polite">
+                <span className="progress-msg">
+                  {engineInstallProgress.funasr && !engineInstallProgress.funasr.done
+                    ? engineInstallProgress.funasr.message
+                    : '正在准备安装环境…'}
+                </span>
+                <span>
+                  {engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
+                    ? `${engineInstallProgress.funasr.percent}%`
+                    : ''}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="model-row" style={{ borderColor: qwen3Status?.installed ? 'rgb(52 211 153 / 0.35)' : undefined }}>
@@ -298,10 +380,57 @@ export default function ModelManagerDialog({
                 <span className="tag">Apache-2.0</span>
               </div>
               <div className="field-hint" style={{ marginTop: 4 }}>
-                存放位置：{qwen3Status?.qwen3Dir ?? settings.qwen3Dir}（魔搭 ModelScope 免代理，打轴时自动启停）
+                存放位置：{qwen3Status?.qwen3Dir ?? settings.qwen3Dir}（魔搭 ModelScope 免代理，无需手动安装 Python，打轴时自动启停）
               </div>
             </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {installingEngine === 'qwen3' ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void window.autosub.cancelEngineInstall('qwen3')}
+                >
+                  取消
+                </button>
+              ) : !(qwen3Status?.installed || qwen3Status?.running) ? (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  disabled={busyModel !== null || installingEngine !== null}
+                  onClick={() => void handleInstallEngine('qwen3')}
+                >
+                  <Download size={13} /> 一键安装
+                </button>
+              ) : null}
+            </div>
           </div>
+          {installingEngine === 'qwen3' && (
+            <div className="progress-box">
+              <progress
+                className="app-progress"
+                value={
+                  engineInstallProgress.qwen3 && !engineInstallProgress.qwen3.done && engineInstallProgress.qwen3.percent > 0
+                    ? engineInstallProgress.qwen3.percent
+                    : undefined
+                }
+                max={100}
+                aria-label="安装 Qwen3-ForcedAligner-0.6B"
+              />
+              <div className="progress-meta" role="status" aria-live="polite">
+                <span className="progress-msg">
+                  {engineInstallProgress.qwen3 && !engineInstallProgress.qwen3.done
+                    ? engineInstallProgress.qwen3.message
+                    : '正在准备安装环境…'}
+                </span>
+                <span>
+                  {engineInstallProgress.qwen3 && !engineInstallProgress.qwen3.done && engineInstallProgress.qwen3.percent > 0
+                    ? `${engineInstallProgress.qwen3.percent}%`
+                    : ''}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

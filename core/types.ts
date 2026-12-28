@@ -150,6 +150,15 @@ export interface ModelPullProgress {
   done?: boolean;
 }
 
+export type ManagedEngineId = 'qwen3' | 'funasr';
+
+export interface EngineInstallProgress {
+  engine: ManagedEngineId;
+  percent: number;
+  message: string;
+  done?: boolean;
+}
+
 export interface Qwen3SidecarStatus {
   installed: boolean;
   running: boolean;

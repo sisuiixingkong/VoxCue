@@ -13,6 +13,7 @@ import {
 } from 'electron';
 import { createDefaultAlignerRegistry } from '../core/aligner/interface';
 import { buildAssContent, buildSrtContent, parseAssSegments } from '../core/ass-exporter';
+import { installManagedEngine } from '../core/engine-installer';
 import { runPipeline } from '../core/pipeline';
 import {
   importLocalModelFile,
@@ -25,8 +26,10 @@ import {
 import type {
   AppSettings,
   ChunkingMode,
+  EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  ManagedEngineId,
   ModelPullProgress,
   ProgressEvent,
   Qwen3SidecarStatus,
@@ -82,6 +85,7 @@ const FUNASR_WORKER_SCRIPT = path.join(RESOURCE_ROOT, 'sidecars', 'funasr_zh_wor
 let mainWindow: BrowserWindow | null = null;
 let activePipelineController: AbortController | null = null;
 const activePullControllers = new Map<string, AbortController>();
+const activeEngineInstallControllers = new Map<ManagedEngineId, AbortController>();
 let managedQwen3Proc: ChildProcess | null = null;
 let managedQwen3Port = 0;
 
@@ -156,7 +160,7 @@ function toStorageConfig(settings: AppSettings): StorageConfig {
 }
 
 function getFunAsrStatus(settings: AppSettings): FunAsrStatus {
-  const { pythonPath } = resolveQwen3Paths(settings);
+  const { qwen3Dir, pythonPath } = resolveQwen3Paths(settings);
   const modelsRoot = path.join(settings.modelDir, 'funasr');
   const required = [
     ['iic', 'speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-pytorch'],
@@ -175,6 +179,10 @@ function getFunAsrStatus(settings: AppSettings): FunAsrStatus {
 
   if (!existsSync(pythonPath)) {
     return { installed: false, modelDir: modelsRoot, reason: `未找到 Python 环境：${pythonPath}` };
+  }
+  const funasrPkgDir = path.join(qwen3Dir, '.venv', 'Lib', 'site-packages', 'funasr');
+  if (!existsSync(funasrPkgDir)) {
+    return { installed: false, modelDir: modelsRoot, reason: `尚未安装 FunASR Python 依赖` };
   }
   if (!existsSync(FUNASR_WORKER_SCRIPT)) {
     return {
@@ -620,6 +628,41 @@ function registerIpcHandlers(): void {
   ipcMain.handle('funasr:status', async () => {
     const settings = await loadSettings();
     return getFunAsrStatus(settings);
+  });
+
+  ipcMain.handle('engines:install', async (_e, engine: ManagedEngineId) => {
+    if (engine !== 'qwen3' && engine !== 'funasr') {
+      throw new Error(`未知引擎：${String(engine)}`);
+    }
+    if (activeEngineInstallControllers.size > 0) {
+      throw new Error('当前已有引擎正在安装，请等待完成或先取消。');
+    }
+    const settings = await loadSettings();
+    const { qwen3Dir } = resolveQwen3Paths(settings);
+    const controller = new AbortController();
+    activeEngineInstallControllers.set(engine, controller);
+    try {
+      await installManagedEngine(engine, {
+        qwen3Dir,
+        modelDir: settings.modelDir,
+        uvBinPath: resolveDefaultBinary('uv.exe'),
+        downloadMirror: settings.downloadMirror ?? 'hf-mirror',
+        proxyUrl: settings.proxyUrl ?? '',
+        signal: controller.signal,
+        onProgress: (ev: EngineInstallProgress) => sendToRenderer('engines:install-progress', ev),
+      });
+      return { ok: true };
+    } finally {
+      activeEngineInstallControllers.delete(engine);
+    }
+  });
+
+  ipcMain.handle('engines:cancelInstall', async (_e, engine: ManagedEngineId) => {
+    const ctrl = activeEngineInstallControllers.get(engine);
+    if (ctrl) {
+      ctrl.abort();
+      activeEngineInstallControllers.delete(engine);
+    }
   });
 
   ipcMain.handle('dialog:pickMedia', async () => {
@@ -1090,6 +1133,10 @@ function cleanupAllBackgroundWork(): void {
     ctrl.abort();
   }
   activePullControllers.clear();
+  for (const ctrl of activeEngineInstallControllers.values()) {
+    ctrl.abort();
+  }
+  activeEngineInstallControllers.clear();
   stopManagedQwen3();
 }
 

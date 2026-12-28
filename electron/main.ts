@@ -1081,11 +1081,23 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+function cleanupAllBackgroundWork(): void {
+  if (activePipelineController) {
+    activePipelineController.abort();
+    activePipelineController = null;
+  }
+  for (const ctrl of activePullControllers.values()) {
+    ctrl.abort();
+  }
+  activePullControllers.clear();
   stopManagedQwen3();
+}
+
+app.on('before-quit', () => {
+  cleanupAllBackgroundWork();
 });
 
 app.on('window-all-closed', () => {
-  stopManagedQwen3();
+  cleanupAllBackgroundWork();
   if (process.platform !== 'darwin') app.quit();
 });

@@ -41,9 +41,12 @@
 
 ## 快速开始
 
-### 绿色便携版下载（推荐）
+### Windows 下载即用（推荐）
 
-前往 [GitHub Releases](https://github.com/sisuiixingkong/VoxCue/releases) 下载 `VoxCue-v0.2.0-win-x64-portable.zip`，解压后直接双击 `VoxCue.exe` 即可使用（已内置 `speech.cpp` 与 `FFmpeg` / `ffprobe`，无需安装 Node.js 或配置环境变量）。
+前往 [GitHub Releases](https://github.com/sisuiixingkong/VoxCue/releases) 选择任意一种方式（均已内置 `speech.cpp` 与 `FFmpeg` / `ffprobe`，无需安装 Node.js 或配置环境变量）：
+
+- **安装向导版（`VoxCue-v0.2.0-win-x64-setup.exe`）**：双击按向导选择安装目录（默认优先非系统盘），自动创建开始菜单 / 桌面快捷方式并支持一键卸载。
+- **绿色便携版（`VoxCue-v0.2.0-win-x64-portable.zip`）**：解压后直接双击 `VoxCue.exe` 即可使用。
 
 ### 从源码运行
 

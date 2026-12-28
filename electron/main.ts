@@ -585,6 +585,7 @@ function createWindow(): void {
     minHeight: 680,
     backgroundColor: '#0a0b0e',
     title: 'VoxCue 声轴',
+    icon: path.join(RESOURCE_ROOT, 'assets', 'VoxCue.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {

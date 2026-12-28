@@ -188,20 +188,23 @@ interface ExecResult {
   exitCode: number;
 }
 
-function killProcessTree(child: ChildProcess): void {
-  if (process.platform === 'win32' && child.pid) {
+function killProcessTreeAsync(pid?: number): void {
+  if (!pid) return;
+  if (process.platform === 'win32') {
     try {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
         windowsHide: true,
         stdio: 'ignore',
       });
+      killer.on('error', () => {});
+      killer.unref();
       return;
     } catch {
-      // fall back to child.kill()
+      // fall back to process.kill
     }
   }
   try {
-    child.kill();
+    process.kill(pid);
   } catch {
     // ignore kill race
   }
@@ -234,11 +237,30 @@ function execProcess(
     const stderrChunks: Buffer[] = [];
     const stderrDecoder = new TextDecoder('utf-8');
     let lineBuf = '';
-    let aborted = false;
+    let settled = false;
+
+    const cleanup = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+    };
 
     const onAbort = () => {
-      aborted = true;
-      killProcessTree(child);
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child.stdout.destroy();
+      } catch {}
+      try {
+        child.stderr.destroy();
+      } catch {}
+      if (child.pid) {
+        killProcessTreeAsync(child.pid);
+      } else {
+        try {
+          child.kill();
+        } catch {}
+      }
+      reject(new Error('任务已取消'));
     };
     options.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -259,18 +281,18 @@ function execProcess(
     });
 
     child.on('error', (err) => {
-      options.signal?.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(err);
     });
 
     child.on('close', (code) => {
-      options.signal?.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       if (options.onStderrLine && lineBuf.trim()) {
         options.onStderrLine(lineBuf.trim());
-      }
-      if (aborted) {
-        reject(new Error('任务已取消'));
-        return;
       }
       resolve({
         stdoutText: Buffer.concat(stdoutChunks).toString('utf8'),
@@ -592,14 +614,44 @@ export async function downloadModelDirect(
   options: {
     signal?: AbortSignal;
     onProgress?: (progress: ModelPullProgress) => void;
+    overrideUrl?: string;
+    overridePath?: string;
+    overrideSizeBytes?: number;
+    overrideSha256?: string;
+    stallTimeoutMs?: number;
+    maxAttempts?: number;
   } = {},
 ): Promise<string> {
-  const catalog = await listSpeechModels(storage);
-  const item = catalog.models.find((m) => m.name === modelName);
-  if (!item || !item.url || !item.path) {
-    throw new Error(`模型目录中未找到 ${modelName} 的下载信息`);
+  let item: {
+    name: string;
+    url?: string;
+    path?: string;
+    sizeBytes: number;
+    sizeMB: number;
+    sha256?: string;
+    fetched?: boolean;
+  };
+  if (options.overrideUrl && options.overridePath) {
+    const sz = options.overrideSizeBytes ?? 0;
+    item = {
+      name: modelName,
+      url: options.overrideUrl,
+      path: options.overridePath,
+      sizeBytes: sz,
+      sizeMB: Number((sz / 1048576).toFixed(1)),
+      sha256: options.overrideSha256,
+      fetched: false,
+    };
+  } else {
+    const catalog = await listSpeechModels(storage);
+    const found = catalog.models.find((m) => m.name === modelName);
+    if (!found || !found.url || !found.path) {
+      throw new Error(`模型目录中未找到 ${modelName} 的下载信息`);
+    }
+    item = found;
   }
-  if (item.fetched && existsSync(item.path)) {
+
+  if (item.fetched && item.path && existsSync(item.path)) {
     options.onProgress?.({
       model: modelName,
       percent: 100,
@@ -612,102 +664,184 @@ export async function downloadModelDirect(
   }
 
   const mirror = storage.downloadMirror ?? 'hf-mirror';
-  const targetUrl = resolveDownloadUrl(item.url, mirror);
-  const targetDir = path.dirname(item.path);
+  const targetUrl = options.overrideUrl ?? resolveDownloadUrl(item.url!, mirror);
+  const targetPath = item.path!;
+  const targetDir = path.dirname(targetPath);
   if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true });
-  const partPath = `${item.path}.part`;
+  const partPath = `${targetPath}.part`;
 
-  let existingBytes = 0;
-  if (existsSync(partPath)) {
-    existingBytes = statSync(partPath).size;
-    if (existingBytes > item.sizeBytes) {
-      rmSync(partPath, { force: true });
-      existingBytes = 0;
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const stallTimeoutMs = Math.max(500, options.stallTimeoutMs ?? 20000);
+  let totalBytes = item.sizeBytes;
+  let totalMB = item.sizeMB;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (options.signal?.aborted) {
+      throw new Error('任务已取消');
+    }
+
+    let existingBytes = 0;
+    if (existsSync(partPath)) {
+      existingBytes = statSync(partPath).size;
+      if (item.sizeBytes > 0 && existingBytes > item.sizeBytes) {
+        rmSync(partPath, { force: true });
+        existingBytes = 0;
+      }
+    }
+
+    const headers: Record<string, string> = {};
+    if (existingBytes > 0) {
+      headers.Range = `bytes=${existingBytes}-`;
+    }
+
+    options.onProgress?.({
+      model: modelName,
+      percent: item.sizeBytes ? Math.round((existingBytes / item.sizeBytes) * 100) : 0,
+      downloadedMB: Number((existingBytes / 1048576).toFixed(1)),
+      totalMB: item.sizeMB,
+      message:
+        attempt === 1
+          ? `正在连接${mirror === 'hf-mirror' ? '国内镜像' : '官方源'}下载 ${modelName}…`
+          : `连接停滞，正在断点续传重试（第 ${attempt}/${maxAttempts} 次）…`,
+    });
+
+    const attemptCtrl = new AbortController();
+    let stallTimedOut = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+    const armStallTimer = () => {
+      clearStallTimer();
+      stallTimer = setTimeout(() => {
+        stallTimedOut = true;
+        attemptCtrl.abort(new Error('下载连接超时'));
+      }, stallTimeoutMs);
+    };
+    const onUserAbort = () => {
+      clearStallTimer();
+      attemptCtrl.abort(new Error('任务已取消'));
+    };
+    options.signal?.addEventListener('abort', onUserAbort, { once: true });
+
+    try {
+      armStallTimer();
+      const res = await fetch(targetUrl, {
+        headers,
+        redirect: 'follow',
+        signal: attemptCtrl.signal,
+      });
+
+      if (options.signal?.aborted) {
+        throw new Error('任务已取消');
+      }
+      if (!res.ok && res.status !== 206) {
+        throw new Error(`下载失败 HTTP ${res.status}（${targetUrl}）`);
+      }
+
+      const resumed = res.status === 206 && existingBytes > 0;
+      let downloaded = resumed ? existingBytes : 0;
+      totalBytes = item.sizeBytes || Number(res.headers.get('content-length') ?? 0) + downloaded;
+      totalMB = Number((totalBytes / 1048576).toFixed(1));
+
+      const body = res.body;
+      if (!body) {
+        throw new Error('下载响应体为空');
+      }
+
+      const writer = createWriteStream(partPath, { flags: resumed ? 'a' : 'w' });
+      const nodeStream = Readable.fromWeb(body as import('node:stream/web').ReadableStream);
+      const startTime = Date.now();
+      const startBytes = downloaded;
+      let lastReport = 0;
+
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (err?: unknown) => {
+          if (settled) return;
+          settled = true;
+          clearStallTimer();
+          attemptCtrl.signal.removeEventListener('abort', onAttemptAbort);
+          if (err) {
+            try {
+              nodeStream.destroy();
+            } catch {}
+            try {
+              writer.destroy();
+            } catch {}
+            reject(err);
+          } else {
+            resolve();
+          }
+        };
+
+        const onAttemptAbort = () => {
+          const reason = options.signal?.aborted
+            ? new Error('任务已取消')
+            : new Error('下载连接超时');
+          finish(reason);
+        };
+
+        if (attemptCtrl.signal.aborted) {
+          onAttemptAbort();
+          return;
+        }
+        attemptCtrl.signal.addEventListener('abort', onAttemptAbort, { once: true });
+
+        nodeStream.on('data', (chunk: Buffer) => {
+          if (settled) return;
+          armStallTimer();
+          downloaded += chunk.length;
+          const now = Date.now();
+          if (now - lastReport >= 250 || (totalBytes > 0 && downloaded >= totalBytes)) {
+            lastReport = now;
+            const elapsedSec = Math.max(0.1, (now - startTime) / 1000);
+            const speedMBps = Number((((downloaded - startBytes) / 1048576) / elapsedSec).toFixed(1));
+            const percent =
+              totalBytes > 0 ? Math.min(99, Math.round((downloaded / totalBytes) * 100)) : 0;
+            const downloadedMB = Number((downloaded / 1048576).toFixed(1));
+            options.onProgress?.({
+              model: modelName,
+              percent,
+              downloadedMB,
+              totalMB,
+              speedMBps,
+              message: `正在下载 ${modelName}：${downloadedMB}/${totalMB} MB (${percent}%) · ${speedMBps} MB/s`,
+            });
+          }
+        });
+
+        nodeStream.on('error', (err) => finish(err));
+        writer.on('error', (err) => finish(err));
+        writer.on('finish', () => finish());
+
+        nodeStream.pipe(writer);
+      });
+
+      break;
+    } catch (err) {
+      clearStallTimer();
+      options.signal?.removeEventListener('abort', onUserAbort);
+      if (options.signal?.aborted) {
+        throw new Error('任务已取消');
+      }
+      if (attempt < maxAttempts && (stallTimedOut || err instanceof Error)) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      throw err;
+    } finally {
+      clearStallTimer();
+      options.signal?.removeEventListener('abort', onUserAbort);
     }
   }
 
-  const headers: Record<string, string> = {};
-  if (existingBytes > 0) {
-    headers.Range = `bytes=${existingBytes}-`;
+  if (options.signal?.aborted) {
+    throw new Error('任务已取消');
   }
-
-  options.onProgress?.({
-    model: modelName,
-    percent: item.sizeBytes ? Math.round((existingBytes / item.sizeBytes) * 100) : 0,
-    downloadedMB: Number((existingBytes / 1048576).toFixed(1)),
-    totalMB: item.sizeMB,
-    message: `正在连接${mirror === 'hf-mirror' ? '国内镜像' : '官方源'}下载 ${modelName}…`,
-  });
-
-  const res = await fetch(targetUrl, {
-    headers,
-    redirect: 'follow',
-    signal: options.signal,
-  });
-
-  if (!res.ok && res.status !== 206) {
-    throw new Error(`下载失败 HTTP ${res.status}（${targetUrl}）`);
-  }
-
-  const resumed = res.status === 206 && existingBytes > 0;
-  let downloaded = resumed ? existingBytes : 0;
-  const totalBytes = item.sizeBytes || Number(res.headers.get('content-length') ?? 0) + downloaded;
-  const totalMB = Number((totalBytes / 1048576).toFixed(1));
-
-  const body = res.body;
-  if (!body) {
-    throw new Error('下载响应体为空');
-  }
-
-  const writer = createWriteStream(partPath, { flags: resumed ? 'a' : 'w' });
-  const nodeStream = Readable.fromWeb(body as import('node:stream/web').ReadableStream);
-  const startTime = Date.now();
-  const startBytes = downloaded;
-  let lastReport = 0;
-
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      nodeStream.destroy(new Error('任务已取消'));
-      writer.destroy();
-    };
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-
-    nodeStream.on('data', (chunk: Buffer) => {
-      downloaded += chunk.length;
-      const now = Date.now();
-      if (now - lastReport >= 250 || downloaded >= totalBytes) {
-        lastReport = now;
-        const elapsedSec = Math.max(0.1, (now - startTime) / 1000);
-        const speedMBps = Number((((downloaded - startBytes) / 1048576) / elapsedSec).toFixed(1));
-        const percent = totalBytes > 0 ? Math.min(99, Math.round((downloaded / totalBytes) * 100)) : 0;
-        const downloadedMB = Number((downloaded / 1048576).toFixed(1));
-        options.onProgress?.({
-          model: modelName,
-          percent,
-          downloadedMB,
-          totalMB,
-          speedMBps,
-          message: `正在下载 ${modelName}：${downloadedMB}/${totalMB} MB (${percent}%) · ${speedMBps} MB/s`,
-        });
-      }
-    });
-
-    nodeStream.on('error', (err) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      writer.destroy();
-      reject(err);
-    });
-    writer.on('error', (err) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      reject(err);
-    });
-    writer.on('finish', () => {
-      options.signal?.removeEventListener('abort', onAbort);
-      resolve();
-    });
-
-    nodeStream.pipe(writer);
-  });
 
   if (item.sha256) {
     options.onProgress?.({
@@ -724,7 +858,7 @@ export async function downloadModelDirect(
     }
   }
 
-  renameSync(partPath, item.path);
+  renameSync(partPath, targetPath);
   options.onProgress?.({
     model: modelName,
     percent: 100,
@@ -733,7 +867,7 @@ export async function downloadModelDirect(
     message: `${modelName} 下载并校验完成`,
     done: true,
   });
-  return item.path;
+  return targetPath;
 }
 
 export async function importLocalModelFile(

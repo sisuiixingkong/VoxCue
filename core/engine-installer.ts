@@ -61,14 +61,16 @@ function hasNvidiaGpu(): boolean {
   }
 }
 
-function killPidTree(pid?: number): void {
+function killPidTreeAsync(pid?: number): void {
   if (!pid) return;
   if (process.platform === 'win32') {
     try {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
         windowsHide: true,
         stdio: 'ignore',
       });
+      killer.on('error', () => {});
+      killer.unref();
       return;
     } catch {
       // ignore
@@ -81,7 +83,7 @@ function killPidTree(pid?: number): void {
   }
 }
 
-function runCommand(
+export function runCommand(
   cmd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -102,9 +104,13 @@ function runCommand(
 
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
-    let aborted = false;
+    let settled = false;
     let lineBuf = '';
     const decoder = new TextDecoder('utf-8');
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
 
     const handleChunk = (chunk: Buffer, isStderr: boolean) => {
       if (isStderr) errChunks.push(chunk);
@@ -121,8 +127,17 @@ function runCommand(
     };
 
     const onAbort = () => {
-      aborted = true;
-      killPidTree(child.pid);
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child.stdout.destroy();
+      } catch {}
+      try {
+        child.stderr.destroy();
+      } catch {}
+      killPidTreeAsync(child.pid);
+      reject(new Error('已取消安装'));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -130,17 +145,17 @@ function runCommand(
     child.stderr.on('data', (c: Buffer) => handleChunk(c, true));
 
     child.on('error', (err) => {
-      signal?.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(err);
     });
 
     child.on('close', (code) => {
-      signal?.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       if (onLine && lineBuf.trim()) onLine(lineBuf.trim());
-      if (aborted) {
-        reject(new Error('已取消安装'));
-        return;
-      }
       resolve({
         stdout: Buffer.concat(outChunks).toString('utf8'),
         stderr: Buffer.concat(errChunks).toString('utf8'),
@@ -317,7 +332,7 @@ export async function installManagedEngine(
         const pyScript = [
           'import os, sys',
           'from modelscope import snapshot_download',
-          `snapshot_download("Qwen/Qwen3-ForcedAligner-0.6B", local_dir=${JSON.stringify(targetModelDir)})`,
+          `snapshot_download("Qwen/Qwen3-ForcedAligner-0.6B", local_dir=${JSON.stringify(targetModelDir)}, max_workers=4)`,
           'print("MODELSCOPE_DONE")',
         ].join('; ');
         const dlRes = await runCommand(venvPython, ['-c', pyScript], msEnv, options.signal, (line) => {
@@ -376,7 +391,7 @@ export async function installManagedEngine(
       emit(basePct, `正在下载 ${m.shortName}（${i + 1}/${FUNASR_MODELS.length}）…`);
       const pyScript = [
         'from modelscope import snapshot_download',
-        `snapshot_download(${JSON.stringify(m.repoId)}, local_dir=${JSON.stringify(localDir)})`,
+        `snapshot_download(${JSON.stringify(m.repoId)}, local_dir=${JSON.stringify(localDir)}, max_workers=4)`,
         'print("MODELSCOPE_DONE")',
       ].join('; ');
       const dlRes = await runCommand(venvPython, ['-c', pyScript], msEnv, options.signal, (line) => {

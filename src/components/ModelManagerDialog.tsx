@@ -42,7 +42,9 @@ export default function ModelManagerDialog({
   const [proxyUrl, setProxyUrl] = useState(settings.proxyUrl);
   const [busyModel, setBusyModel] = useState<string | null>(null);
   const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [cancelingModel, setCancelingModel] = useState<string | null>(null);
   const [installingEngine, setInstallingEngine] = useState<ManagedEngineId | null>(null);
+  const [cancelingEngine, setCancelingEngine] = useState<ManagedEngineId | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -98,6 +100,7 @@ export default function ModelManagerDialog({
     } catch (err) {
       setStatusMsg({ type: 'err', text: String(err instanceof Error ? err.message : err) });
     } finally {
+      setCancelingModel(null);
       setPullingModel(null);
       setBusyModel(null);
     }
@@ -160,6 +163,7 @@ export default function ModelManagerDialog({
     } catch (err) {
       setStatusMsg({ type: 'err', text: String(err instanceof Error ? err.message : err) });
     } finally {
+      setCancelingEngine(null);
       setInstallingEngine(null);
     }
   };
@@ -319,9 +323,13 @@ export default function ModelManagerDialog({
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => void window.autosub.cancelEngineInstall('funasr')}
+                  disabled={cancelingEngine === 'funasr'}
+                  onClick={() => {
+                    setCancelingEngine('funasr');
+                    void window.autosub.cancelEngineInstall('funasr');
+                  }}
                 >
-                  取消
+                  {cancelingEngine === 'funasr' ? '正在取消…' : '取消'}
                 </button>
               ) : !funasrStatus?.installed ? (
                 <button
@@ -388,9 +396,13 @@ export default function ModelManagerDialog({
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => void window.autosub.cancelEngineInstall('qwen3')}
+                  disabled={cancelingEngine === 'qwen3'}
+                  onClick={() => {
+                    setCancelingEngine('qwen3');
+                    void window.autosub.cancelEngineInstall('qwen3');
+                  }}
                 >
-                  取消
+                  {cancelingEngine === 'qwen3' ? '正在取消…' : '取消'}
                 </button>
               ) : !(qwen3Status?.installed || qwen3Status?.running) ? (
                 <button
@@ -477,7 +489,7 @@ export default function ModelManagerDialog({
                         type="button"
                         className="btn btn-danger"
                         style={{ padding: '5px 10px', fontSize: 12 }}
-                        disabled={busyModel !== null}
+                        disabled={busyModel !== null || installingEngine !== null}
                         onClick={() => void handleRemove(m.name)}
                       >
                         <Trash2 size={13} /> 删除
@@ -486,9 +498,13 @@ export default function ModelManagerDialog({
                       <button
                         type="button"
                         className="btn btn-ghost"
-                        onClick={() => void window.autosub.cancelPull(m.name)}
+                        disabled={cancelingModel === m.name}
+                        onClick={() => {
+                          setCancelingModel(m.name);
+                          void window.autosub.cancelPull(m.name);
+                        }}
                       >
-                        取消
+                        {cancelingModel === m.name ? '正在取消…' : '取消'}
                       </button>
                     ) : (
                       <>
@@ -497,7 +513,7 @@ export default function ModelManagerDialog({
                           className="btn btn-ghost"
                           style={{ padding: '5px 9px', fontSize: 12 }}
                           title="导入本地 .gguf 离线包"
-                          disabled={busyModel !== null}
+                          disabled={busyModel !== null || installingEngine !== null}
                           onClick={() => void handleImportLocal(m.name)}
                         >
                           <FolderInput size={13} /> 导入
@@ -506,7 +522,7 @@ export default function ModelManagerDialog({
                           type="button"
                           className="btn"
                           style={{ padding: '5px 10px', fontSize: 12 }}
-                          disabled={busyModel !== null}
+                          disabled={busyModel !== null || installingEngine !== null}
                           onClick={() => void handlePull(m.name)}
                         >
                           <Download size={13} /> 下载

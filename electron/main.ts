@@ -41,7 +41,8 @@ import {
 import { extractWaveformPeaks } from '../core/wav-chunker';
 
 // Keep all Electron cache, models, and settings inside the app directory (never C:\ drive)
-const APP_ROOT = app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname, '..');
+const RESOURCE_ROOT = path.resolve(__dirname, '..');
+const APP_ROOT = app.isPackaged ? path.dirname(process.execPath) : RESOURCE_ROOT;
 const DEFAULT_MODEL_DIR = path.join(APP_ROOT, 'models');
 const DEFAULT_CACHE_DIR = path.join(APP_ROOT, 'work');
 const DEFAULT_QWEN3_DIR = path.join(APP_ROOT, 'qwen3-aligner');
@@ -75,8 +76,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const SETTINGS_FILE = path.join(LOCAL_APPDATA_DIR, 'settings.json');
-const QWEN3_SIDECAR_SCRIPT = path.join(APP_ROOT, 'sidecars', 'qwen3_aligner_server.py');
-const FUNASR_WORKER_SCRIPT = path.join(APP_ROOT, 'sidecars', 'funasr_zh_worker.py');
+const QWEN3_SIDECAR_SCRIPT = path.join(RESOURCE_ROOT, 'sidecars', 'qwen3_aligner_server.py');
+const FUNASR_WORKER_SCRIPT = path.join(RESOURCE_ROOT, 'sidecars', 'funasr_zh_worker.py');
 
 let mainWindow: BrowserWindow | null = null;
 let activePipelineController: AbortController | null = null;
@@ -600,7 +601,7 @@ function createWindow(): void {
   });
 
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.loadFile(path.join(APP_ROOT, 'dist', 'index.html'));
+  mainWindow.loadFile(path.join(RESOURCE_ROOT, 'dist', 'index.html'));
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

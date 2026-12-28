@@ -57,8 +57,6 @@ npm install
 npm start
 ```
 
-也可以在首次构建完成后，直接双击 `启动 VoxCue 声轴.bat` 启动（自动将 Electron / npm 缓存与模型目录限制在程序目录内）。
-
 ### 命令行模式（可选）
 
 ```bash
@@ -74,12 +72,13 @@ bun run core/pipeline.ts --help
 ## 目录结构
 
 ```text
+├── assets/                # 应用图标资源
 ├── core/                  # 核心管线：音频提取、切片、ASR、ASS/SRT 导出与对齐接口
 │   └── aligner/           # 可插拔强制对齐插件契约与注册表
 ├── electron/              # Electron 主进程、IPC 与 preload 桥接
+├── installer/             # Windows Inno Setup 安装包脚本
 ├── sidecars/              # 可选本地 Python 侧车（Qwen3-ForcedAligner / FunASR）
 ├── src/                   # React 前端界面（波形校轴、队列、设置与模型管理）
-├── 启动 VoxCue 声轴.bat    # Windows 便携启动脚本
 └── package.json
 ```
 

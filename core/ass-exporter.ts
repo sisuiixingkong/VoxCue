@@ -243,6 +243,7 @@ export function postProcessSegments(
   inputSegments: SubtitleSegment[],
   language: LanguageMode,
   opts: PostProcessOptions,
+  preserveLineCount = false,
 ): SubtitleSegment[] {
   const leadInSec = opts.leadInMs / 1000;
   const leadOutSec = opts.leadOutMs / 1000;
@@ -257,7 +258,11 @@ export function postProcessSegments(
     const rawDur = seg.end - seg.start;
     if (rawDur < 0.02) continue;
 
-    expanded.push(...splitSegmentByTokens({ ...seg, text }, language, opts));
+    if (preserveLineCount) {
+      expanded.push(trimSegmentBoundariesByTokens({ ...seg, text }));
+    } else {
+      expanded.push(...splitSegmentByTokens({ ...seg, text }, language, opts));
+    }
   }
 
   expanded.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -355,6 +360,21 @@ export function buildAssContent(
   const marginLR = Math.max(20, Math.round(40 * scaleX));
   const marginV = Math.max(18, Math.round(36 * scaleY));
   const styleName = options.styleName ?? 'Default';
+  const hasBilingual =
+    !options.emptyText && segments.some((s) => Boolean(s.translation && s.translation.trim()));
+  const secondaryFontSize = Math.max(18, Math.round(fontSize * 0.76));
+  const secondaryOutline = Number(Math.max(1.2, outline * 0.8).toFixed(1));
+  const secondaryShadow = Number(Math.max(0.4, shadow * 0.8).toFixed(1));
+
+  const styles = [
+    // White text, crisp dark outline, subtle drop shadow — scaled proportionally to video resolution
+    `Style: ${styleName},${fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00141414,&H80000000,0,0,0,0,100,100,0.5,0,1,${outline},${shadow},2,${marginLR},${marginLR},${marginV},1`,
+  ];
+  if (hasBilingual) {
+    styles.push(
+      `Style: Secondary,${fontName},${secondaryFontSize},&H00D8E2F0,&H000000FF,&H00141414,&H80000000,0,0,0,0,100,100,0.3,0,1,${secondaryOutline},${secondaryShadow},2,${marginLR},${marginLR},${marginV},1`,
+    );
+  }
 
   const header = [
     '[Script Info]',
@@ -369,8 +389,7 @@ export function buildAssContent(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    // White text, crisp dark outline, subtle drop shadow — scaled proportionally to video resolution
-    `Style: ${styleName},${fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00141414,&H80000000,0,0,0,0,100,100,0.5,0,1,${outline},${shadow},2,${marginLR},${marginLR},${marginV},1`,
+    ...styles,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -380,7 +399,12 @@ export function buildAssContent(
     const startStr = formatAssTime(seg.start);
     const endStr = formatAssTime(seg.end);
     const actor = seg.speaker !== undefined ? `S${seg.speaker}` : '';
-    const text = options.emptyText ? '' : escapeAssText(seg.text);
+    const trans = seg.translation?.trim();
+    const text = options.emptyText
+      ? ''
+      : trans
+        ? `${escapeAssText(trans)}\\N{\\rSecondary}${escapeAssText(seg.text)}`
+        : escapeAssText(seg.text);
     return `Dialogue: 0,${startStr},${endStr},${styleName},${actor},0,0,0,,${text}`;
   });
 
@@ -393,7 +417,8 @@ export function buildSrtContent(
   options?: { emptyText?: boolean },
 ): string {
   const blocks = segments.map((seg, idx) => {
-    const text = options?.emptyText ? ' ' : seg.text;
+    const trans = seg.translation?.trim();
+    const text = options?.emptyText ? ' ' : trans ? `${trans}\r\n${seg.text}` : seg.text;
     return `${idx + 1}\r\n${formatSrtTime(seg.start)} --> ${formatSrtTime(seg.end)}\r\n${text}\r\n`;
   });
   return '\uFEFF' + blocks.join('\r\n');
@@ -418,18 +443,76 @@ export function parseAssSegments(assText: string): SubtitleSegment[] {
     const actor = parts[4].trim();
     const speakerMatch = actor.match(/^S(\d+)$/i);
     const rawText = parts.slice(9).join(',');
-    const text = rawText
-      .replace(/\{[^}]*\}/g, '')
-      .replace(/\\N/g, ' ')
-      .replace(/\\n/g, ' ')
-      .replace(/\\h/g, ' ')
-      .trim();
+    const stripTags = (s: string) =>
+      s
+        .replace(/\{[^}]*\}/g, '')
+        .replace(/\\N/g, ' ')
+        .replace(/\\n/g, ' ')
+        .replace(/\\h/g, ' ')
+        .trim();
+
+    // Restore bilingual VoxCue lines (`translation\N{\rSecondary}text`)
+    const biMatch = rawText.match(/^([\s\S]*?)\\N\{\\rSecondary\}([\s\S]*)$/);
+    if (biMatch) {
+      const translation = stripTags(biMatch[1]);
+      const text = stripTags(biMatch[2]);
+      if (!text && !translation) continue;
+      segments.push({
+        start,
+        end,
+        text: text || translation,
+        translation: text && translation ? translation : undefined,
+        speaker: speakerMatch ? Number(speakerMatch[1]) : undefined,
+      });
+      continue;
+    }
+
+    const text = stripTags(rawText);
     if (!text) continue;
     segments.push({
       start,
       end,
       text,
       speaker: speakerMatch ? Number(speakerMatch[1]) : undefined,
+    });
+  }
+  return segments;
+}
+
+function parseSrtTimeSec(t: string): number {
+  const m = t.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})$/);
+  if (!m) return NaN;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+}
+
+export function parseSrtSegments(srtText: string): SubtitleSegment[] {
+  const clean = srtText.replace(/^\uFEFF/, '');
+  const blocks = clean.split(/\r?\n\s*\r?\n/);
+  const segments: SubtitleSegment[] = [];
+  for (const block of blocks) {
+    const lines = block
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) continue;
+    const timeIdx = lines.findIndex((l) => l.includes('-->'));
+    if (timeIdx < 0) continue;
+    const timeMatch = lines[timeIdx].match(
+      /^(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})/,
+    );
+    if (!timeMatch) continue;
+    const start = parseSrtTimeSec(timeMatch[1]);
+    const end = parseSrtTimeSec(timeMatch[2]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const textLines = lines
+      .slice(timeIdx + 1)
+      .map((l) => l.replace(/<[^>]+>/g, '').trim())
+      .filter(Boolean);
+    if (textLines.length === 0) continue;
+    segments.push({
+      start,
+      end,
+      text: textLines.join(' '),
     });
   }
   return segments;

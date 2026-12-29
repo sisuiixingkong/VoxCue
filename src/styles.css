@@ -210,6 +210,8 @@ textarea {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
 }
 
 .rail-section {
@@ -218,6 +220,7 @@ textarea {
   flex-direction: column;
   gap: 11px;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
 }
 
 .rail-section:last-child {
@@ -381,6 +384,8 @@ textarea {
   font-size: 11.5px;
   color: var(--text-subtle);
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .field-hint.warn {
@@ -588,6 +593,10 @@ progress.app-progress:indeterminate {
   line-height: 1.45;
   border: 1px solid var(--border);
   background: var(--bg-card);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .toast-banner.error {
@@ -890,12 +899,11 @@ progress.app-progress:indeterminate {
   border-radius: var(--radius-sm);
   background: rgb(255 255 255 / 0.015);
   border: 1px solid transparent;
-  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
 
 .sub-row-deferred {
-  content-visibility: auto;
-  contain-intrinsic-size: auto none auto 52px;
+  contain: layout style;
 }
 
 .sub-row:hover {
@@ -907,6 +915,65 @@ progress.app-progress:indeterminate {
   background: rgb(56 189 248 / 0.08);
   border-color: rgb(56 189 248 / 0.25);
   box-shadow: inset 3px 0 0 var(--accent-bright);
+}
+
+.sub-row.modified {
+  background: rgb(16 185 129 / 0.055);
+  border-color: rgb(16 185 129 / 0.22);
+}
+
+.sub-row.active.modified {
+  background: rgb(56 189 248 / 0.08);
+  border-color: rgb(16 185 129 / 0.32);
+  box-shadow: inset 3px 0 0 var(--accent-bright);
+}
+
+.sub-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 3px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.sub-diff-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #34d399;
+  background: rgb(16 185 129 / 0.14);
+  border: 1px solid rgb(16 185 129 / 0.28);
+}
+
+.sub-diff-old {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-subtle);
+  text-decoration: line-through;
+  text-decoration-color: rgb(148 163 184 / 0.55);
+  overflow-wrap: anywhere;
+}
+
+.sub-diff-revert {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.sub-diff-revert:hover {
+  color: #fde68a;
+  border-color: rgb(245 158 11 / 0.45);
+  background: rgb(245 158 11 / 0.12);
 }
 
 .sub-idx {
@@ -982,6 +1049,13 @@ progress.app-progress:indeterminate {
   background: var(--warn-soft);
 }
 
+.sub-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .sub-text-input {
   width: 100%;
   background: transparent;
@@ -1000,6 +1074,98 @@ progress.app-progress:indeterminate {
 .sub-text-input:focus {
   background: var(--bg-input);
   border-color: var(--accent-bright);
+}
+
+.sub-trans-input {
+  width: 100%;
+  background: rgb(56 189 248 / 0.04);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 8px;
+  color: #bae6fd;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.sub-trans-input:hover {
+  background: var(--bg-input);
+}
+
+.sub-trans-input:focus {
+  background: var(--bg-input);
+  border-color: var(--accent-bright);
+}
+
+.subtitle-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  white-space: nowrap;
+}
+
+.subtitle-ai-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: rgb(56 189 248 / 0.4);
+  color: #e0f2fe;
+}
+
+.subtitle-ai-btn.active {
+  background: rgb(16 185 129 / 0.16);
+  border-color: rgb(16 185 129 / 0.48);
+  color: #6ee7b7;
+}
+
+.subtitle-ai-btn.active:hover:not(:disabled) {
+  background: rgb(16 185 129 / 0.24);
+  border-color: rgb(16 185 129 / 0.6);
+  color: #a7f3d0;
+}
+
+.subtitle-ai-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.subtitle-ai-progress {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgb(56 189 248 / 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 0.03);
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.preset-pill:hover {
+  border-color: rgb(56 189 248 / 0.45);
+  color: var(--text);
+  background: var(--accent-soft);
 }
 
 .sub-actions {

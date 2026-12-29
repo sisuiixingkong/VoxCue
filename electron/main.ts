@@ -9,31 +9,45 @@ import {
   dialog,
   ipcMain,
   protocol,
+  safeStorage,
   shell,
 } from 'electron';
 import { createDefaultAlignerRegistry } from '../core/aligner/interface';
-import { buildAssContent, buildSrtContent, parseAssSegments } from '../core/ass-exporter';
+import {
+  buildAssContent,
+  buildSrtContent,
+  parseAssSegments,
+  parseSrtSegments,
+} from '../core/ass-exporter';
+import { runLlmSubtitleTask, testCloudAsrConnection, testLlmConnection } from '../core/cloud-ai';
+import { isCrossLingualSubtitle } from '../core/cross-lingual-aligner';
 import { installManagedEngine } from '../core/engine-installer';
 import { runPipeline } from '../core/pipeline';
 import {
+  extractAudioWav,
   importLocalModelFile,
   listSpeechDevices,
   listSpeechModels,
   probeAudioTracks,
+  probeVideoResolution,
   pullSpeechModel,
   removeSpeechModel,
 } from '../core/speech-engine';
 import type {
   AppSettings,
   ChunkingMode,
+  CloudAsrSettings,
   EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  LlmSettings,
+  LlmTaskProgress,
   ManagedEngineId,
   ModelPullProgress,
   ProgressEvent,
   Qwen3SidecarStatus,
   StorageConfig,
+  SubtitleAlignMode,
   SubtitleSegment,
 } from '../core/types';
 import {
@@ -41,7 +55,7 @@ import {
   DEFAULT_ASR_MODELS,
   DEFAULT_VAD_OPTIONS,
 } from '../core/types';
-import { extractWaveformPeaks } from '../core/wav-chunker';
+import { extractWaveformPeaks, isStandard16kMonoPcmWav } from '../core/wav-chunker';
 
 // Keep all Electron cache, models, and settings inside the app directory (never C:\ drive)
 const RESOURCE_ROOT = path.resolve(__dirname, '..');
@@ -84,6 +98,7 @@ const FUNASR_WORKER_SCRIPT = path.join(RESOURCE_ROOT, 'sidecars', 'funasr_zh_wor
 
 let mainWindow: BrowserWindow | null = null;
 let activePipelineController: AbortController | null = null;
+let activeLlmController: AbortController | null = null;
 const activePullControllers = new Map<string, AbortController>();
 const activeEngineInstallControllers = new Map<ManagedEngineId, AbortController>();
 let managedQwen3Proc: ChildProcess | null = null;
@@ -95,6 +110,32 @@ function sendToRenderer(channel: string, payload: unknown): void {
   }
 }
 
+function encryptSecret(plain: string): string {
+  if (!plain) return '';
+  if (plain.startsWith('enc:')) return plain;
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return `enc:${safeStorage.encryptString(plain).toString('base64')}`;
+    }
+  } catch {
+    // fall back to plain string if OS keyring is unavailable
+  }
+  return plain;
+}
+
+function decryptSecret(stored: string | undefined): string {
+  if (!stored) return '';
+  if (!stored.startsWith('enc:')) return stored;
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 async function loadSettings(): Promise<AppSettings> {
   const runtimeDefaults: AppSettings = {
     ...DEFAULT_APP_SETTINGS,
@@ -104,17 +145,29 @@ async function loadSettings(): Promise<AppSettings> {
     ffmpegPath: resolveDefaultBinary('ffmpeg.exe'),
     qwen3Dir: DEFAULT_QWEN3_DIR,
     postProcess: { ...DEFAULT_APP_SETTINGS.postProcess },
+    cloudAsr: { ...DEFAULT_APP_SETTINGS.cloudAsr },
+    llm: { ...DEFAULT_APP_SETTINGS.llm },
   };
   try {
     if (existsSync(SETTINGS_FILE)) {
       const raw = await readFile(SETTINGS_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as Partial<AppSettings>;
       const merged: AppSettings = {
         ...runtimeDefaults,
         ...parsed,
         postProcess: {
           ...runtimeDefaults.postProcess,
           ...(parsed.postProcess ?? {}),
+        },
+        cloudAsr: {
+          ...runtimeDefaults.cloudAsr,
+          ...(parsed.cloudAsr ?? {}),
+          apiKey: decryptSecret(parsed.cloudAsr?.apiKey),
+        },
+        llm: {
+          ...runtimeDefaults.llm,
+          ...(parsed.llm ?? {}),
+          apiKey: decryptSecret(parsed.llm?.apiKey),
         },
       };
       let dirty = false;
@@ -141,7 +194,18 @@ async function loadSettings(): Promise<AppSettings> {
 }
 
 async function saveSettings(next: AppSettings): Promise<AppSettings> {
-  await writeFile(SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  const toPersist: AppSettings = {
+    ...next,
+    cloudAsr: {
+      ...next.cloudAsr,
+      apiKey: encryptSecret(next.cloudAsr?.apiKey ?? ''),
+    },
+    llm: {
+      ...next.llm,
+      apiKey: encryptSecret(next.llm?.apiKey ?? ''),
+    },
+  };
+  await writeFile(SETTINGS_FILE, JSON.stringify(toPersist, null, 2), 'utf8');
   return next;
 }
 
@@ -376,28 +440,35 @@ function getAlignerCreds(settings: AppSettings, alignerId: string) {
   return { endpointUrl: undefined, pluginPath: undefined };
 }
 
-function parseScriptFileContent(raw: string, ext: string): string {
+async function loadSubtitleFilePayload(filePath: string) {
+  const raw = await readFile(filePath, 'utf8');
   const clean = raw.replace(/^\uFEFF/, '');
-  const lower = ext.toLowerCase();
-  if (lower === '.ass') {
-    return parseAssSegments(clean)
-      .map((s) => s.text)
-      .join('\n');
-  }
-  if (lower === '.srt') {
-    const lines: string[] = [];
-    for (const ln of clean.split(/\r?\n/)) {
-      const t = ln.trim();
-      if (!t || /^\d+$/.test(t) || /^\d{2}:\d{2}:\d{2},\d{3}\s*-->/.test(t)) continue;
-      lines.push(t.replace(/<[^>]+>/g, ''));
-    }
-    return lines.join('\n');
-  }
-  return clean
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .join('\n');
+  const lower = path.extname(filePath).toLowerCase();
+  const segments =
+    lower === '.ass'
+      ? parseAssSegments(clean)
+      : lower === '.srt'
+        ? parseSrtSegments(clean)
+        : [];
+  const text =
+    segments.length > 0
+      ? segments.map((s) => s.text).join('\n')
+      : clean
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .join('\n');
+  const lineCount =
+    segments.length > 0
+      ? segments.length
+      : text.split(/\r?\n/).filter((l) => l.trim()).length;
+  return {
+    filePath,
+    text,
+    lineCount,
+    segments,
+    hasTimestamps: segments.length > 0,
+  };
 }
 
 const MEDIA_EXTS = new Set([
@@ -700,7 +771,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('dialog:pickMediaFolder', async () => {
     if (!mainWindow) return [];
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: '选择整季视频所在文件夹',
+      title: '选择包含音视频的文件夹',
       properties: ['openDirectory'],
     });
     if (res.canceled || !res.filePaths[0]) return [];
@@ -720,20 +791,67 @@ function registerIpcHandlers(): void {
   ipcMain.handle('dialog:pickScript', async () => {
     if (!mainWindow) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: '导入已有台本（支持 .txt / .srt / .ass）',
+      title: '导入已有字幕或文稿（支持 .srt / .ass / .txt）',
       properties: ['openFile'],
       filters: [
-        { name: '台本/字幕文件', extensions: ['txt', 'srt', 'ass'] },
+        { name: '字幕 / 文稿文件', extensions: ['srt', 'ass', 'txt'] },
         { name: '所有文件', extensions: ['*'] },
       ],
     });
     if (res.canceled || !res.filePaths[0]) return null;
-    const filePath = res.filePaths[0];
-    const raw = await readFile(filePath, 'utf8');
-    const text = parseScriptFileContent(raw, path.extname(filePath));
-    const lineCount = text.split(/\r?\n/).filter((l) => l.trim()).length;
-    return { filePath, text, lineCount };
+    return loadSubtitleFilePayload(res.filePaths[0]);
   });
+
+  ipcMain.handle('subtitle:loadFile', async (_e, filePath: string) => {
+    if (!filePath || !existsSync(filePath)) {
+      throw new Error(`找不到字幕文件：${filePath}`);
+    }
+    return loadSubtitleFilePayload(filePath);
+  });
+
+  ipcMain.handle(
+    'media:prepareWaveform',
+    async (_e, params: { inputPath: string; audioStreamIndex?: number }) => {
+      if (!params.inputPath || !existsSync(params.inputPath)) {
+        throw new Error(`找不到音视频文件：${params.inputPath}`);
+      }
+      const settings = await loadSettings();
+      if (!existsSync(settings.cacheDir)) {
+        mkdirSync(settings.cacheDir, { recursive: true });
+      }
+      const audioStreamIndex = Math.max(0, Math.floor(params.audioStreamIndex ?? 0));
+      const baseName = path.basename(params.inputPath, path.extname(params.inputPath));
+      const isWav = path.extname(params.inputPath).toLowerCase() === '.wav';
+      const canUseDirect = isWav && (await isStandard16kMonoPcmWav(params.inputPath));
+      const wavPath = canUseDirect
+        ? params.inputPath
+        : audioStreamIndex > 0
+          ? path.join(settings.cacheDir, `${baseName}.a${audioStreamIndex}.wav`)
+          : path.join(settings.cacheDir, isWav ? `${baseName}.16k.wav` : `${baseName}.wav`);
+
+      if (!canUseDirect && !existsSync(wavPath)) {
+        await extractAudioWav(
+          params.inputPath,
+          wavPath,
+          settings.ffmpegPath,
+          undefined,
+          audioStreamIndex,
+        );
+      }
+
+      const [peakData, videoRes] = await Promise.all([
+        extractWaveformPeaks(wavPath, 1600),
+        probeVideoResolution(params.inputPath, settings.ffmpegPath),
+      ]);
+      return {
+        wavPath,
+        peaks: peakData.peaks,
+        durationSec: peakData.durationSec,
+        videoWidth: videoRes?.width,
+        videoHeight: videoRes?.height,
+      };
+    },
+  );
 
   ipcMain.handle('dialog:pickFolder', async (_e, defaultPath?: string) => {
     if (!mainWindow) return null;
@@ -941,6 +1059,12 @@ function registerIpcHandlers(): void {
         alignerId?: string;
         outputDir?: string;
         referenceText?: string;
+        existingSegments?: SubtitleSegment[];
+        preserveLineCount?: boolean;
+        alignMode?: SubtitleAlignMode;
+        sceneSnapEnabled?: boolean;
+        crossLingualUseLlm?: boolean;
+        reuseWav?: boolean;
         audioStreamIndex?: number;
         saveNextToVideo?: boolean;
         exportEmptyTiming?: boolean;
@@ -960,7 +1084,16 @@ function registerIpcHandlers(): void {
       try {
         const alignerId = params.alignerId ?? settings.alignerId ?? 'passthrough';
         const hasScript = Boolean(params.referenceText && params.referenceText.trim());
-        const skipAsr = hasScript && alignerId !== 'passthrough';
+        const hasExistingSegments = Boolean(
+          params.existingSegments && params.existingSegments.length > 0,
+        );
+        const isCrossLingual =
+          hasExistingSegments &&
+          (params.alignMode === 'cross-lingual' ||
+            (params.alignMode !== 'phonetic' &&
+              isCrossLingualSubtitle(params.existingSegments!, params.language)));
+        const skipAsr =
+          !isCrossLingual && (hasScript || hasExistingSegments) && alignerId !== 'passthrough';
 
         const modelOverride = settings.asrModelOverride?.trim() || undefined;
         const effectiveAsrModel = modelOverride ?? DEFAULT_ASR_MODELS[params.language];
@@ -970,7 +1103,8 @@ function registerIpcHandlers(): void {
           stopManagedQwen3();
         }
 
-        if (!skipAsr) {
+        const useCloudAsr = Boolean(settings.cloudAsr?.enabled && settings.cloudAsr.apiKey.trim());
+        if (!skipAsr && !useCloudAsr) {
           if (effectiveAsrModel === 'paraformer-zh') {
             const st = getFunAsrStatus(settings);
             if (!st.installed) {
@@ -1008,8 +1142,10 @@ function registerIpcHandlers(): void {
 
         const baseName = path.basename(params.inputPath, path.extname(params.inputPath));
         const outDir = params.outputDir ?? path.join(APP_ROOT, 'output');
-        const suffix = hasScript
-          ? 'AI_ALIGN'
+        const suffix = isCrossLingual
+          ? 'AI_SYNC'
+          : hasScript || hasExistingSegments
+            ? 'AI_ALIGN'
           : params.language === 'ja'
             ? 'AI_JA'
             : params.language === 'en'
@@ -1042,9 +1178,17 @@ function registerIpcHandlers(): void {
             outputRawJsonPath,
             alignerId,
             asrModelOverride: effectiveAsrModel,
+            cloudAsr: useCloudAsr ? settings.cloudAsr : undefined,
             alignerEndpointUrl: creds.endpointUrl,
             alignerPluginPath: creds.pluginPath,
             referenceText: params.referenceText,
+            existingSegments: params.existingSegments,
+            preserveLineCount: params.preserveLineCount,
+            alignMode: params.alignMode,
+            sceneSnapEnabled: params.sceneSnapEnabled ?? settings.sceneSnapEnabled,
+            crossLingualUseLlm: params.crossLingualUseLlm ?? settings.crossLingualUseLlm,
+            llm: settings.llm,
+            reuseWav: params.reuseWav,
             storage,
             vad: { ...DEFAULT_VAD_OPTIONS },
             postProcess: { ...settings.postProcess },
@@ -1077,6 +1221,52 @@ function registerIpcHandlers(): void {
       activePipelineController = null;
     }
     stopManagedQwen3();
+  });
+
+  ipcMain.handle(
+    'ai:runLlmTask',
+    async (
+      _e,
+      params: {
+        mode: 'proofread' | 'translate';
+        segments: SubtitleSegment[];
+        language: LanguageMode;
+      },
+    ) => {
+      if (activeLlmController) {
+        throw new Error('当前已有 AI 校对或翻译任务在运行，请等待完成或先取消。');
+      }
+      const settings = await loadSettings();
+      const ctrl = new AbortController();
+      activeLlmController = ctrl;
+      try {
+        return await runLlmSubtitleTask({
+          mode: params.mode,
+          segments: params.segments,
+          language: params.language,
+          llm: settings.llm,
+          signal: ctrl.signal,
+          onProgress: (ev: LlmTaskProgress) => sendToRenderer('ai:llm-progress', ev),
+        });
+      } finally {
+        if (activeLlmController === ctrl) activeLlmController = null;
+      }
+    },
+  );
+
+  ipcMain.handle('ai:cancelLlmTask', async () => {
+    if (activeLlmController) {
+      activeLlmController.abort();
+      activeLlmController = null;
+    }
+  });
+
+  ipcMain.handle('ai:testLlm', async (_e, llm: LlmSettings) => {
+    return testLlmConnection(llm);
+  });
+
+  ipcMain.handle('ai:testCloudAsr', async (_e, cloudAsr: CloudAsrSettings) => {
+    return testCloudAsrConnection(cloudAsr);
   });
 
   ipcMain.handle(
@@ -1128,6 +1318,10 @@ function cleanupAllBackgroundWork(): void {
   if (activePipelineController) {
     activePipelineController.abort();
     activePipelineController = null;
+  }
+  if (activeLlmController) {
+    activeLlmController.abort();
+    activeLlmController = null;
   }
   for (const ctrl of activePullControllers.values()) {
     ctrl.abort();

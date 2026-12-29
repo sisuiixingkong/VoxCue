@@ -20,6 +20,8 @@ export interface AlignOptions {
   pluginPath?: string;
   /** Optional full reference transcript text (script-alignment mode) */
   referenceText?: string;
+  /** When true, keep 1-to-1 line boundaries and preserve per-line metadata such as translation */
+  preserveLineCount?: boolean;
   signal?: AbortSignal;
 }
 
@@ -96,6 +98,7 @@ async function callHttpAlign(
       segments,
       language: options.language,
       referenceText: options.referenceText,
+      preserveLineCount: Boolean(options.preserveLineCount),
       modelDir: options.modelDir,
     }),
   });
@@ -182,7 +185,13 @@ async function callSubprocessAlign(
         reject(e);
       }
     });
-    child.stdin.write(JSON.stringify({ segments, referenceText: options.referenceText }));
+    child.stdin.write(
+      JSON.stringify({
+        segments,
+        referenceText: options.referenceText,
+        preserveLineCount: Boolean(options.preserveLineCount),
+      }),
+    );
     child.stdin.end();
   });
 }

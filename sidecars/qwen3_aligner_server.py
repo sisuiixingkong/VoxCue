@@ -413,38 +413,52 @@ def align_single_segment(
     total_dur: float,
     seg: dict[str, Any],
     language: str,
+    preserve_line_count: bool = False,
 ) -> dict[str, Any]:
     text = str(seg.get("text", "")).strip()
     orig_start = max(0.0, float(seg.get("start", 0.0)))
     orig_end = max(orig_start + 0.04, float(seg.get("end", orig_start + 0.5)))
-    if not text:
+
+    def _fallback() -> dict[str, Any]:
         return {**seg, "start": round(orig_start, 3), "end": round(orig_end, 3)}
 
-    pad_start = max(0.0, orig_start - 0.9)
-    pad_end = min(total_dur, orig_end + 0.6)
+    if not text:
+        return _fallback()
+
+    if preserve_line_count:
+        norm_len = len(normalize_for_match(text))
+        if norm_len <= 3:
+            pad_before, pad_after = 0.7, 0.5
+        else:
+            pad_before, pad_after = 1.2, 1.0
+    else:
+        pad_before, pad_after = 0.9, 0.6
+
+    pad_start = max(0.0, orig_start - pad_before)
+    pad_end = min(total_dur, orig_end + pad_after)
     s_idx = int(pad_start * sr)
     e_idx = int(pad_end * sr)
     if e_idx - s_idx < int(0.1 * sr):
-        return {**seg, "start": round(orig_start, 3), "end": round(orig_end, 3)}
+        return _fallback()
 
     clip = audio[s_idx:e_idx]
     with _LOCK:
         results = _MODEL.align(audio=(clip, sr), text=text, language=language)
     raw_words = results[0] if results else []
     if not raw_words or is_collapsed_alignment(raw_words):
-        return {**seg, "start": round(orig_start, 3), "end": round(orig_end, 3)}
+        return _fallback()
     tokens = clamp_tokens(raw_words, pad_start)
     if not tokens or (
         len(normalize_for_match(text)) >= 6 and (tokens[-1]["end"] - tokens[0]["start"]) < 0.08
     ):
-        return {**seg, "start": round(orig_start, 3), "end": round(orig_end, 3)}
+        return _fallback()
 
     aligned_start = tokens[0]["start"]
     aligned_end = max(aligned_start + 0.04, tokens[-1]["end"])
     orig_dur = orig_end - orig_start
     aligned_dur = aligned_end - aligned_start
     if orig_dur >= 1.5 and aligned_dur < orig_dur * 0.35:
-        return {**seg, "start": round(orig_start, 3), "end": round(orig_end, 3)}
+        return _fallback()
 
     item: dict[str, Any] = {
         "text": text,
@@ -454,6 +468,8 @@ def align_single_segment(
     }
     if seg.get("speaker") is not None:
         item["speaker"] = seg["speaker"]
+    if isinstance(seg.get("translation"), str) and seg["translation"].strip():
+        item["translation"] = seg["translation"]
     return item
 
 
@@ -477,6 +493,7 @@ def handle_align_request(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
     raw_segments = payload.get("segments") or []
     reference_text = (payload.get("referenceText") or "").strip()
+    preserve_line_count = bool(payload.get("preserveLineCount", False))
     lang_code = payload.get("language") or "auto"
     is_auto = (lang_code or "").lower().strip() in ("", "auto")
 
@@ -544,7 +561,7 @@ def handle_align_request(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
         seg_lang = detect_qwen_language("auto", seg_text) if is_auto else fixed_lang
         sub_lines = split_sentences_for_align(seg_text, seg_lang)
-        if seg_dur > 12.0 or len(sub_lines) > 1:
+        if not preserve_line_count and (seg_dur > 12.0 or len(sub_lines) > 1):
             pad_s = max(0.0, seg_start - 0.5)
             pad_e = min(total_dur, seg_end + 0.5)
             aligned_chunk = align_window(audio, sr, pad_s, pad_e, sub_lines, seg_lang, trim_silence=True)
@@ -571,7 +588,9 @@ def handle_align_request(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 item.pop("tokens", None)
                 out_segments.append(item)
         else:
-            single = align_single_segment(audio, sr, total_dur, seg, seg_lang)
+            single = align_single_segment(
+                audio, sr, total_dur, seg, seg_lang, preserve_line_count=preserve_line_count
+            )
             single.pop("tokens", None)
             out_segments.append(single)
 

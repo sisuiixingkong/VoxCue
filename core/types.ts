@@ -1,4 +1,5 @@
 export type LanguageMode = 'ja' | 'en' | 'zh' | 'auto';
+export type SubtitleAlignMode = 'auto' | 'phonetic' | 'cross-lingual';
 export type ChunkingMode = 'adaptive' | 'vad';
 export type DownloadMirror = 'hf-mirror' | 'huggingface';
 
@@ -14,6 +15,8 @@ export interface WordTimestamp {
 
 export interface SubtitleSegment {
   text: string;
+  /** Optional translated line (rendered as primary bilingual line in ASS/SRT) */
+  translation?: string;
   /** Start time in seconds */
   start: number;
   /** End time in seconds */
@@ -187,6 +190,35 @@ export interface AudioTrackInfo {
   isDefault?: boolean;
 }
 
+export type LlmTargetLang = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
+
+export interface CloudAsrSettings {
+  enabled: boolean;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface LlmSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  targetLang: LlmTargetLang;
+  customPrompt: string;
+}
+
+export interface LlmTaskProgress {
+  mode: 'proofread' | 'translate';
+  percent: number;
+  message: string;
+}
+
+export interface LlmTaskResult {
+  segments: SubtitleSegment[];
+  changedCount: number;
+  skippedLines: number;
+}
+
 export interface AppSettings {
   modelDir: string;
   cacheDir: string;
@@ -206,7 +238,11 @@ export interface AppSettings {
   targetChunkSec: number;
   saveNextToVideo: boolean;
   exportEmptyTiming: boolean;
+  sceneSnapEnabled: boolean;
+  crossLingualUseLlm: boolean;
   postProcess: PostProcessOptions;
+  cloudAsr: CloudAsrSettings;
+  llm: LlmSettings;
 }
 
 export interface PipelineConfig {
@@ -223,6 +259,18 @@ export interface PipelineConfig {
   alignerEndpointUrl?: string;
   alignerPluginPath?: string;
   referenceText?: string;
+  /** Optional pre-existing timed subtitle segments to re-align directly without re-running ASR */
+  existingSegments?: SubtitleSegment[];
+  /** When true, keep 1-to-1 line boundaries & translations instead of re-splitting multi-sentence lines */
+  preserveLineCount?: boolean;
+  /** Subtitle alignment strategy: phonetic (same language), cross-lingual (speech-span DP + snap), or auto */
+  alignMode?: SubtitleAlignMode;
+  /** Snap subtitle start/end boundaries to nearby video scene cuts */
+  sceneSnapEnabled?: boolean;
+  /** Whether cross-lingual alignment may use configured LLM for semantic line mapping */
+  crossLingualUseLlm?: boolean;
+  /** Optional LLM settings for semantic cross-lingual alignment */
+  llm?: LlmSettings;
   device?: string;
   threads?: number;
   storage: StorageConfig;
@@ -230,6 +278,8 @@ export interface PipelineConfig {
   postProcess: PostProcessOptions;
   /** Optional custom ASR model override */
   asrModelOverride?: string;
+  /** Optional cloud OpenAI-compatible ASR configuration */
+  cloudAsr?: CloudAsrSettings;
   /** Optional prompt/keywords hint for supported models */
   prompt?: string;
   /** Whether to reuse existing extracted WAV in cacheDir */
@@ -302,5 +352,20 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   targetChunkSec: 28,
   saveNextToVideo: true,
   exportEmptyTiming: false,
+  sceneSnapEnabled: true,
+  crossLingualUseLlm: false,
   postProcess: { ...DEFAULT_POST_PROCESS_OPTIONS },
+  cloudAsr: {
+    enabled: false,
+    baseUrl: 'https://api.groq.com/openai/v1',
+    apiKey: '',
+    model: 'whisper-large-v3-turbo',
+  },
+  llm: {
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: '',
+    model: 'deepseek-chat',
+    targetLang: 'zh-CN',
+    customPrompt: '',
+  },
 };

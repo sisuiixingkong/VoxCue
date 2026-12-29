@@ -1,6 +1,6 @@
 {
   "name": "voxcue",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "VoxCue (声轴) — Local trilingual (JA/EN/ZH) AI subtitle timing desktop app built on Electron, React, and speech.cpp with pluggable forced alignment.",
   "license": "MIT",
   "type": "module",

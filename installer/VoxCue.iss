@@ -1,5 +1,5 @@
 ﻿#define MyAppName "VoxCue 声轴"
-#define MyAppVersion "0.2.3"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "sisuiixingkong"
 #define MyAppURL "https://github.com/sisuiixingkong/VoxCue"
 #define MyAppExeName "VoxCue.exe"
@@ -32,7 +32,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-VersionInfoVersion=0.2.3.0
+VersionInfoVersion=0.3.0.0
 VersionInfoProductName=VoxCue 声轴
 VersionInfoDescription=VoxCue 声轴 - 本地开源中英日三语 AI 智能打轴软件
 
@@ -47,7 +47,7 @@ LaunchAppLabel=启动 {#MyAppName} (Launch {#MyAppName})
 Name: "desktopicon"; Description: "{cm:CreateDesktopIconLabel}"; GroupDescription: "快捷方式 (Shortcuts):"; Flags: checkedonce
 
 [Files]
-Source: "..\release\VoxCue-v0.2.3-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\release\VoxCue-v0.3.0-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\resources\app\assets\VoxCue.ico"

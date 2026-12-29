@@ -3,15 +3,20 @@ import type {
   AppSettings,
   AudioTrackInfo,
   ChunkingMode,
+  CloudAsrSettings,
   DeviceInfo,
   EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  LlmSettings,
+  LlmTaskProgress,
+  LlmTaskResult,
   ManagedEngineId,
   ModelCatalogItem,
   ModelPullProgress,
   ProgressEvent,
   Qwen3SidecarStatus,
+  SubtitleAlignMode,
   SubtitleSegment,
 } from '../core/types';
 import type { PipelineRunOutput } from '../core/pipeline';
@@ -42,7 +47,30 @@ export interface AutoSubApi {
   pickMediaFolder: () => Promise<string[]>;
   expandMediaPaths: (paths: string[]) => Promise<string[]>;
   probeAudioTracks: (filePath: string) => Promise<AudioTrackInfo[]>;
-  pickScript: () => Promise<{ filePath: string; text: string; lineCount: number } | null>;
+  pickScript: () => Promise<{
+    filePath: string;
+    text: string;
+    lineCount: number;
+    segments: SubtitleSegment[];
+    hasTimestamps: boolean;
+  } | null>;
+  loadSubtitleFile: (filePath: string) => Promise<{
+    filePath: string;
+    text: string;
+    lineCount: number;
+    segments: SubtitleSegment[];
+    hasTimestamps: boolean;
+  }>;
+  prepareWaveform: (params: {
+    inputPath: string;
+    audioStreamIndex?: number;
+  }) => Promise<{
+    wavPath: string;
+    peaks: number[];
+    durationSec: number;
+    videoWidth?: number;
+    videoHeight?: number;
+  }>;
   pickFolder: (defaultPath?: string) => Promise<string | null>;
   pickPluginFile: () => Promise<string | null>;
   saveSubtitleDialog: (params: { defaultName: string; ext: 'ass' | 'srt' }) => Promise<string | null>;
@@ -69,6 +97,12 @@ export interface AutoSubApi {
     alignerId?: string;
     outputDir?: string;
     referenceText?: string;
+    existingSegments?: SubtitleSegment[];
+    preserveLineCount?: boolean;
+    alignMode?: SubtitleAlignMode;
+    sceneSnapEnabled?: boolean;
+    crossLingualUseLlm?: boolean;
+    reuseWav?: boolean;
     audioStreamIndex?: number;
     saveNextToVideo?: boolean;
     exportEmptyTiming?: boolean;
@@ -88,6 +122,15 @@ export interface AutoSubApi {
   onPipelineProgress: (cb: (ev: ProgressEvent) => void) => () => void;
   onModelPullProgress: (cb: (ev: ModelPullProgress) => void) => () => void;
   onEngineInstallProgress: (cb: (ev: EngineInstallProgress) => void) => () => void;
+  runLlmTask: (params: {
+    mode: 'proofread' | 'translate';
+    segments: SubtitleSegment[];
+    language: LanguageMode;
+  }) => Promise<LlmTaskResult>;
+  cancelLlmTask: () => Promise<void>;
+  testLlm: (llm: LlmSettings) => Promise<{ ok: boolean; message: string }>;
+  testCloudAsr: (cloudAsr: CloudAsrSettings) => Promise<{ ok: boolean; message: string }>;
+  onLlmTaskProgress: (cb: (ev: LlmTaskProgress) => void) => () => void;
 }
 
 const api: AutoSubApi = {
@@ -104,6 +147,8 @@ const api: AutoSubApi = {
   expandMediaPaths: (paths) => ipcRenderer.invoke('media:expandPaths', paths),
   probeAudioTracks: (filePath) => ipcRenderer.invoke('media:probeAudioTracks', filePath),
   pickScript: () => ipcRenderer.invoke('dialog:pickScript'),
+  loadSubtitleFile: (filePath) => ipcRenderer.invoke('subtitle:loadFile', filePath),
+  prepareWaveform: (params) => ipcRenderer.invoke('media:prepareWaveform', params),
   pickFolder: (defaultPath) => ipcRenderer.invoke('dialog:pickFolder', defaultPath),
   pickPluginFile: () => ipcRenderer.invoke('dialog:pickPluginFile'),
   saveSubtitleDialog: (params) => ipcRenderer.invoke('dialog:saveSubtitle', params),
@@ -136,6 +181,15 @@ const api: AutoSubApi = {
     const handler = (_e: unknown, ev: EngineInstallProgress) => cb(ev);
     ipcRenderer.on('engines:install-progress', handler);
     return () => ipcRenderer.removeListener('engines:install-progress', handler);
+  },
+  runLlmTask: (params) => ipcRenderer.invoke('ai:runLlmTask', params),
+  cancelLlmTask: () => ipcRenderer.invoke('ai:cancelLlmTask'),
+  testLlm: (llm) => ipcRenderer.invoke('ai:testLlm', llm),
+  testCloudAsr: (cloudAsr) => ipcRenderer.invoke('ai:testCloudAsr', cloudAsr),
+  onLlmTaskProgress: (cb) => {
+    const handler = (_e: unknown, ev: LlmTaskProgress) => cb(ev);
+    ipcRenderer.on('ai:llm-progress', handler);
+    return () => ipcRenderer.removeListener('ai:llm-progress', handler);
   },
 };
 

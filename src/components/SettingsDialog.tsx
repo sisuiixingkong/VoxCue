@@ -1,7 +1,26 @@
 import { Activity, CheckCircle2, FolderOpen, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AppSettings, FunAsrStatus, ModelCatalogItem, Qwen3SidecarStatus } from '../../core/types';
+import type {
+  AppSettings,
+  FunAsrStatus,
+  LlmTargetLang,
+  ModelCatalogItem,
+  Qwen3SidecarStatus,
+} from '../../core/types';
 import type { AlignerInfo } from '../../electron/preload';
+
+const LLM_PRESETS = [
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: 'Gemini 兼容', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+];
+
+const CLOUD_ASR_PRESETS = [
+  { label: 'Groq Whisper', baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+  { label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'whisper-1' },
+];
 
 interface SettingsDialogProps {
   open: boolean;
@@ -28,12 +47,18 @@ export default function SettingsDialog({
   const [checkResults, setCheckResults] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
+  const [testingApi, setTestingApi] = useState<'llm' | 'cloudAsr' | null>(null);
 
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
     if (open) {
-      setDraft({ ...settings, postProcess: { ...settings.postProcess } });
+      setDraft({
+        ...settings,
+        postProcess: { ...settings.postProcess },
+        cloudAsr: { ...settings.cloudAsr },
+        llm: { ...settings.llm },
+      });
       setCheckResults({});
       if (!dlg.open) dlg.showModal();
       void window.autosub
@@ -65,6 +90,22 @@ export default function SettingsDialog({
           : res.reason ?? '不可用',
       },
     }));
+  };
+
+  const handleTestApi = async (kind: 'llm' | 'cloudAsr') => {
+    setTestingApi(kind);
+    try {
+      const res =
+        kind === 'llm'
+          ? await window.autosub.testLlm(draft.llm)
+          : await window.autosub.testCloudAsr(draft.cloudAsr);
+      setCheckResults((prev) => ({
+        ...prev,
+        [kind]: { ok: res.ok, text: res.message },
+      }));
+    } finally {
+      setTestingApi(null);
+    }
   };
 
   const clampMs = (v: number) => Math.max(0, Math.min(2000, Math.round(Number.isFinite(v) ? v : 0)));
@@ -121,7 +162,7 @@ export default function SettingsDialog({
               </div>
               <div className="field-hint" style={{ marginTop: 5 }}>
                 {qwen3Status?.installed || qwen3Status?.running
-                  ? '已由软件全自动管理：选择「高精度精轴」或导入台本时会自动在后台启停，无需填写任何地址或开启代理。'
+                  ? '已由软件全自动管理：选择「高精度精轴」或导入字幕对轴时会自动在后台启停，无需填写任何地址或开启代理。'
                   : qwen3Status?.reason ?? '尚未在本机检测到 Qwen3-ForcedAligner 模型。'}
               </div>
             </div>
@@ -222,6 +263,238 @@ export default function SettingsDialog({
             注：在「极速直通」模式下，日语主力模型 haas-ja-v1.5 会自动应用已实测校准的起点补偿；使用「高精度精轴」时直接使用 Qwen3 输出的词级边界。
           </span>
         </div>
+
+        <details className="step-card" style={{ cursor: 'default' }}>
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>
+            云端 AI 接口（可选 · API Key 本机加密保存）
+          </summary>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 10 }}>
+            <div className="plugin-card" style={{ background: 'var(--bg-input)' }}>
+              <div className="model-row-top">
+                <div>
+                  <div className="model-name">
+                    <span>AI 错字校对 & 双语翻译（OpenAI 兼容 LLM）</span>
+                    <span className="tag accent">推荐</span>
+                  </div>
+                  <div className="field-hint" style={{ marginTop: 3 }}>
+                    在字幕列表上方点击「AI 校对」或「AI 翻译」调用，时间轴仍由本地模型精准锁定。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ fontSize: 12 }}
+                  disabled={testingApi !== null}
+                  onClick={() => void handleTestApi('llm')}
+                >
+                  <Activity size={13} /> {testingApi === 'llm' ? '测试中…' : '测试'}
+                </button>
+              </div>
+
+              <div className="preset-row">
+                {LLM_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="preset-pill"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        llm: { ...draft.llm, baseUrl: p.baseUrl, model: p.model },
+                      })
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="field-label">Base URL</label>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="https://api.deepseek.com/v1"
+                    value={draft.llm.baseUrl}
+                    onChange={(e) =>
+                      setDraft({ ...draft, llm: { ...draft.llm, baseUrl: e.target.value } })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">模型名</label>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="deepseek-chat"
+                    value={draft.llm.model}
+                    onChange={(e) =>
+                      setDraft({ ...draft, llm: { ...draft.llm, model: e.target.value } })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">API Key</label>
+                  <input
+                    type="password"
+                    className="text-input"
+                    placeholder="sk-..."
+                    autoComplete="off"
+                    value={draft.llm.apiKey}
+                    onChange={(e) =>
+                      setDraft({ ...draft, llm: { ...draft.llm, apiKey: e.target.value } })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">翻译目标语言</label>
+                  <select
+                    className="select-input"
+                    value={draft.llm.targetLang}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        llm: { ...draft.llm, targetLang: e.target.value as LlmTargetLang },
+                      })
+                    }
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="zh-TW">繁体中文</option>
+                    <option value="en">English</option>
+                    <option value="ja">日本語</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label">专有名词 / 角色名提示词（可选）</label>
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="例如：主角名「久留美」不要写成「苦鲁米」；术语保持统一"
+                  value={draft.llm.customPrompt}
+                  onChange={(e) =>
+                    setDraft({ ...draft, llm: { ...draft.llm, customPrompt: e.target.value } })
+                  }
+                />
+              </div>
+
+              {checkResults.llm && (
+                <div className={`field-hint ${checkResults.llm.ok ? 'ok' : 'warn'}`}>
+                  {checkResults.llm.text}
+                </div>
+              )}
+            </div>
+
+            <div className="plugin-card" style={{ background: 'var(--bg-input)' }}>
+              <div className="model-row-top">
+                <div>
+                  <label className="model-name" style={{ cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.cloudAsr.enabled}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          cloudAsr: { ...draft.cloudAsr, enabled: e.target.checked },
+                        })
+                      }
+                    />
+                    <span>启用云端语音听写（OpenAI 兼容 Whisper API）</span>
+                  </label>
+                  <div className="field-hint" style={{ marginTop: 3 }}>
+                    适合无独显电脑快速听写：自动按停顿切片并压缩为轻量 MP3 上传，识别后仍可接本地 Qwen3 精对齐。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ fontSize: 12 }}
+                  disabled={testingApi !== null}
+                  onClick={() => void handleTestApi('cloudAsr')}
+                >
+                  <Activity size={13} /> {testingApi === 'cloudAsr' ? '测试中…' : '测试'}
+                </button>
+              </div>
+
+              <div className="preset-row">
+                {CLOUD_ASR_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="preset-pill"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        cloudAsr: { ...draft.cloudAsr, baseUrl: p.baseUrl, model: p.model },
+                      })
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="field-label">Base URL</label>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="https://api.groq.com/openai/v1"
+                    value={draft.cloudAsr.baseUrl}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        cloudAsr: { ...draft.cloudAsr, baseUrl: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">模型名</label>
+                  <input
+                    type="text"
+                    className="text-input"
+                    placeholder="whisper-large-v3-turbo"
+                    value={draft.cloudAsr.model}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        cloudAsr: { ...draft.cloudAsr, model: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label">API Key</label>
+                <input
+                  type="password"
+                  className="text-input"
+                  placeholder="gsk-... / sk-..."
+                  autoComplete="off"
+                  value={draft.cloudAsr.apiKey}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      cloudAsr: { ...draft.cloudAsr, apiKey: e.target.value },
+                    })
+                  }
+                />
+              </div>
+
+              {checkResults.cloudAsr && (
+                <div className={`field-hint ${checkResults.cloudAsr.ok ? 'ok' : 'warn'}`}>
+                  {checkResults.cloudAsr.text}
+                </div>
+              )}
+            </div>
+          </div>
+        </details>
 
         <details className="step-card" style={{ cursor: 'default' }}>
           <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>

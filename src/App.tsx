@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isCrossLingualSubtitle } from '../core/cross-lingual-aligner';
 import type { PipelineRunOutput } from '../core/pipeline';
 import type {
   AppSettings,
@@ -25,6 +26,7 @@ import type {
   EngineInstallProgress,
   FunAsrStatus,
   LanguageMode,
+  LlmTaskProgress,
   ManagedEngineId,
   ModelPullProgress,
   ProgressEvent,
@@ -180,6 +182,10 @@ export default function App() {
   const [engineInstallProgress, setEngineInstallProgress] = useState<
     Partial<Record<ManagedEngineId, EngineInstallProgress>>
   >({});
+  const [llmBusyMode, setLlmBusyMode] = useState<'proofread' | 'translate' | null>(null);
+  const [llmProgress, setLlmProgress] = useState<LlmTaskProgress | null>(null);
+  const [aiUndoSnapshot, setAiUndoSnapshot] = useState<SubtitleSegment[] | null>(null);
+  const [proofreadDiffs, setProofreadDiffs] = useState<Record<number, string>>({});
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [wavPath, setWavPath] = useState<string>('');
@@ -249,10 +255,14 @@ export default function App() {
     const offEngine = window.autosub.onEngineInstallProgress((ev) => {
       setEngineInstallProgress((prev) => ({ ...prev, [ev.engine]: ev }));
     });
+    const offLlm = window.autosub.onLlmTaskProgress((ev) => {
+      setLlmProgress(ev);
+    });
     return () => {
       offPipe();
       offPull();
       offEngine();
+      offLlm();
     };
   }, [refreshAligners]);
 
@@ -312,11 +322,15 @@ export default function App() {
   );
 
   const qwen3Ready = Boolean(qwen3Status?.installed || qwen3Status?.running);
+  const isCrossLingual = useMemo(
+    () => isCrossLingualSubtitle(segments, language),
+    [segments, language],
+  );
 
   const activeComboText = useMemo(() => {
     const manualModel = settings.asrModelOverride?.trim() || '';
     const effectiveAligner =
-      scriptInfo && settings.alignerId === 'passthrough' && qwen3Ready
+      scriptInfo && !isCrossLingual && settings.alignerId === 'passthrough' && qwen3Ready
         ? 'qwen3'
         : settings.alignerId;
     const asrId =
@@ -328,11 +342,31 @@ export default function App() {
           : 'qwen3-asr-0.6b');
     const asrLabel = MODEL_SHORT_LABELS[asrId] ?? asrId;
 
+    if (isCrossLingual && queue.length <= 1) {
+      const hasSemantic = Boolean(settings.crossLingualUseLlm && settings.llm?.apiKey.trim());
+      if (hasSemantic) {
+        const refDesc = effectiveAligner === 'qwen3' ? `${asrLabel} + Qwen3` : effectiveAligner === 'nyra' ? `${asrLabel} + nyra` : asrLabel;
+        return `当前组合：跨语种 AI 语义挂轴（${refDesc} · 保留原字）`;
+      }
+      if (effectiveAligner === 'qwen3') {
+        return `当前组合：跨语种调轴（${asrLabel} + Qwen3 人声基准 · 保留原字）`;
+      }
+      if (effectiveAligner === 'nyra') {
+        return `当前组合：跨语种调轴（${asrLabel} + nyra 人声基准 · 保留原字）`;
+      }
+      return `当前组合：跨语种调轴（${asrLabel} 人声基准 · 极速保留原字）`;
+    }
     if (scriptInfo && effectiveAligner === 'qwen3') {
-      return '当前组合：已导入台本 + Qwen3 强制精对齐';
+      return '当前组合：已导入字幕 + Qwen3 强制精对齐';
     }
     if (scriptInfo && effectiveAligner === 'nyra') {
-      return '当前组合：已导入台本 + nyra 强制精对齐';
+      return '当前组合：已导入字幕 + nyra 强制精对齐';
+    }
+    if (settings.cloudAsr?.enabled && settings.cloudAsr.apiKey.trim()) {
+      const cloudLabel = `云端听写（${settings.cloudAsr.model}）`;
+      if (effectiveAligner === 'qwen3') return `当前组合：${cloudLabel} + Qwen3 精对齐`;
+      if (effectiveAligner === 'nyra') return `当前组合：${cloudLabel} + nyra 精对齐`;
+      return `当前组合：${cloudLabel}（极速直通）`;
     }
     const prefix = manualModel ? `（手动指定）` : '';
     if (effectiveAligner === 'qwen3') {
@@ -342,11 +376,13 @@ export default function App() {
       return `当前组合：${asrLabel} 听写${prefix} + nyra 精对齐`;
     }
     return `当前组合：${asrLabel} 听写${prefix}（极速直通）`;
-  }, [language, qwen3Ready, scriptInfo, settings.alignerId, settings.asrModelOverride]);
+  }, [isCrossLingual, language, queue.length, qwen3Ready, scriptInfo, settings.alignerId, settings.asrModelOverride, settings.cloudAsr]);
 
   const clearStage = () => {
     stageLoadSeqRef.current += 1;
     setLoadedQueueId(null);
+    setAiUndoSnapshot(null);
+    setProofreadDiffs({});
     setSegments([]);
     setWavPath('');
     setPeaks([]);
@@ -359,13 +395,25 @@ export default function App() {
     setLastVideoRes({});
   };
 
-  const applyResultToStage = async (result: PipelineRunOutput, queueItemId?: string) => {
+  const applyResultToStage = async (
+    result: PipelineRunOutput,
+    queueItemId?: string,
+    opts?: {
+      keepModelLabel?: string;
+      undoSnapshot?: SubtitleSegment[] | null;
+      keepProofreadDiffs?: boolean;
+    },
+  ) => {
     const seq = ++stageLoadSeqRef.current;
     setLoadedQueueId(queueItemId ?? null);
+    setAiUndoSnapshot(opts?.undoSnapshot ?? null);
+    if (!opts?.keepProofreadDiffs) {
+      setProofreadDiffs({});
+    }
     setSegments(result.segments);
     setWavPath(result.summary.wavPath);
     setLastAssPath(result.summary.outputAssPath);
-    setLastModel(result.summary.model);
+    setLastModel(opts?.keepModelLabel || result.summary.model);
     setLastAlignerId(result.summary.alignerId);
     setLastVideoRes({
       width: result.summary.videoWidth,
@@ -421,9 +469,13 @@ export default function App() {
     }
     if (totalAfter >= 2 && scriptInfo) {
       setScriptInfo(null);
-      setNotice({ type: 'ok', text: '批量模式下已自动移除单集台本。' });
+      setNotice({ type: 'ok', text: '批量模式下已自动移除已导入字幕。' });
     } else {
       setNotice(null);
+    }
+
+    if (newItems.length === 1 && totalAfter === 1 && segments.length > 0 && !wavPath) {
+      void loadWaveformForMedia(newItems[0].filePath, 0);
     }
 
     // Probe audio tracks asynchronously for each newly added file
@@ -502,16 +554,88 @@ export default function App() {
     );
   };
 
+  const SUBTITLE_EXTS = new Set(['.ass', '.srt', '.txt']);
+
+  const loadWaveformForMedia = async (targetMediaPath: string, audioStreamIndex = 0) => {
+    const seq = ++stageLoadSeqRef.current;
+    try {
+      const wf = await window.autosub.prepareWaveform({
+        inputPath: targetMediaPath,
+        audioStreamIndex,
+      });
+      if (stageLoadSeqRef.current === seq) {
+        setWavPath(wf.wavPath);
+        setPeaks(wf.peaks);
+        setDurationSec(wf.durationSec);
+        if (wf.videoWidth && wf.videoHeight) {
+          setLastVideoRes({ width: wf.videoWidth, height: wf.videoHeight });
+        }
+      }
+    } catch {
+      // Waveform is optional when directly editing imported subtitles
+    }
+  };
+
+  const applyLoadedSubtitle = async (
+    loaded: {
+      filePath: string;
+      text: string;
+      lineCount: number;
+      segments: SubtitleSegment[];
+      hasTimestamps: boolean;
+    },
+    pairedMediaPath?: string,
+    pairedAudioIndex = 0,
+  ) => {
+    setScriptInfo({
+      filePath: loaded.filePath,
+      text: loaded.text,
+      lineCount: loaded.lineCount,
+    });
+
+    if (loaded.hasTimestamps && loaded.segments.length > 0) {
+      setLoadedQueueId(null);
+      setAiUndoSnapshot(null);
+      setProofreadDiffs({});
+      setSegments(loaded.segments);
+      setLastAssPath(loaded.filePath);
+      setLastModel('已导入字幕');
+      setLastAlignerId('');
+      setCurrentTime(0);
+
+      const mediaToLoad = pairedMediaPath ?? activeItem?.filePath ?? '';
+      if (mediaToLoad) {
+        setNotice({
+          type: 'ok',
+          text: `已载入字幕（${loaded.segments.length} 行），可直接编辑 / AI 校对 / AI 翻译，正在加载波形…`,
+        });
+        void loadWaveformForMedia(mediaToLoad, pairedAudioIndex);
+      } else {
+        setWavPath('');
+        setPeaks([]);
+        setDurationSec(0);
+        setNotice({
+          type: 'ok',
+          text: `已载入字幕（${loaded.segments.length} 行），可直接编辑 / AI 校对 / AI 翻译；拖入对应视频还可试听波形。`,
+        });
+      }
+      return;
+    }
+
+    setNotice({
+      type: 'ok',
+      text: `已导入纯文稿（${loaded.lineCount} 行），请搭配视频后点击「按字幕精对齐」。`,
+    });
+    if (qwen3Ready && settings.alignerId === 'passthrough') {
+      await handleSaveSettings({ ...settings, alignerId: 'qwen3' });
+    }
+  };
+
   const handlePickScript = async () => {
     if (queue.length >= 2) return;
     const picked = await window.autosub.pickScript();
     if (!picked) return;
-    setScriptInfo(picked);
-    setNotice(null);
-    // Automatically switch to precision aligner when a script is imported
-    if (qwen3Ready && settings.alignerId === 'passthrough') {
-      await handleSaveSettings({ ...settings, alignerId: 'qwen3' });
-    }
+    await applyLoadedSubtitle(picked, activeItem?.filePath, activeItem?.selectedAudioIndex ?? 0);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -520,8 +644,28 @@ export default function App() {
     const paths = Array.from(e.dataTransfer.files)
       .map((f) => window.autosub.getFilePath(f))
       .filter(Boolean);
-    if (paths.length > 0) {
-      void addMediaFiles(paths);
+    if (paths.length === 0) return;
+
+    const subPaths = paths.filter((p) => {
+      const dot = p.lastIndexOf('.');
+      const ext = dot >= 0 ? p.slice(dot).toLowerCase() : '';
+      return SUBTITLE_EXTS.has(ext);
+    });
+    const mediaPaths = paths.filter((p) => !subPaths.includes(p));
+
+    if (mediaPaths.length > 0) {
+      void addMediaFiles(mediaPaths);
+    }
+    if (subPaths.length > 0) {
+      const firstSub = subPaths[0];
+      const pairedMedia = mediaPaths[0] ?? activeItem?.filePath;
+      const pairedAudioIdx = mediaPaths.length > 0 ? 0 : (activeItem?.selectedAudioIndex ?? 0);
+      void window.autosub
+        .loadSubtitleFile(firstSub)
+        .then((loaded) => applyLoadedSubtitle(loaded, pairedMedia, pairedAudioIdx))
+        .catch((err) => {
+          setNotice({ type: 'err', text: String(err instanceof Error ? err.message : err) });
+        });
     }
   };
 
@@ -537,6 +681,23 @@ export default function App() {
 
     if (targets.length === 0) return;
 
+    const singleWithLiveSegments =
+      queue.length === 1 && Boolean(scriptInfo) && segments.length > 0;
+    const useCrossLingualStart = singleWithLiveSegments && isCrossLingual;
+    const effectiveAlignerId =
+      queue.length === 1 && scriptInfo && !useCrossLingualStart && settings.alignerId === 'passthrough' && qwen3Ready
+        ? 'qwen3'
+        : settings.alignerId;
+
+    if (queue.length === 1 && scriptInfo && !useCrossLingualStart && effectiveAlignerId === 'passthrough') {
+      setNotice({
+        type: 'err',
+        text: '精轴引擎尚未安装，请先在右上角「模型」中一键安装 Qwen3-ForcedAligner。',
+      });
+      setModelsOpen(true);
+      return;
+    }
+
     batchCancelRef.current = false;
     setRunning(true);
     setNotice(null);
@@ -545,10 +706,12 @@ export default function App() {
     let failCount = 0;
     let cancelled = false;
     let lastErrorText = '';
-    const effectiveAlignerId =
-      queue.length === 1 && scriptInfo && settings.alignerId === 'passthrough' && qwen3Ready
-        ? 'qwen3'
-        : settings.alignerId;
+    let lastCrossStats: {
+      splits: number;
+      snappedCount: number;
+      semanticMappedCount?: number;
+    } | undefined;
+    let lastSceneSnaps = 0;
 
     try {
       for (let i = 0; i < targets.length; i++) {
@@ -569,21 +732,50 @@ export default function App() {
         setProgress({ stage: 'prepare', percent: 2, message: '正在启动任务…' });
 
         try {
+          const useLiveSegments =
+            queue.length === 1 && Boolean(scriptInfo) && segments.length > 0;
+          const prevSnapshot = useLiveSegments ? segments.map((s) => ({ ...s })) : null;
+          const prevModelLabel = useLiveSegments ? lastModel || '已导入字幕' : undefined;
+
           const result = await window.autosub.runPipeline({
             inputPath: item.filePath,
             language,
             chunkingMode,
             alignerId: effectiveAlignerId,
-            referenceText: queue.length === 1 ? scriptInfo?.text : undefined,
+            referenceText: queue.length === 1 && scriptInfo && !useLiveSegments ? scriptInfo.text : undefined,
+            existingSegments: useLiveSegments ? segments : undefined,
+            preserveLineCount: useLiveSegments ? true : undefined,
+            alignMode: useLiveSegments
+              ? useCrossLingualStart
+                ? 'cross-lingual'
+                : 'phonetic'
+              : undefined,
+            sceneSnapEnabled: settings.sceneSnapEnabled,
+            crossLingualUseLlm: settings.crossLingualUseLlm,
+            reuseWav: useLiveSegments ? true : undefined,
             audioStreamIndex: item.selectedAudioIndex,
             saveNextToVideo: settings.saveNextToVideo,
             exportEmptyTiming: settings.exportEmptyTiming,
           });
           okCount++;
+          lastCrossStats = result.summary.crossLingualStats;
+          lastSceneSnaps = result.summary.sceneSnapStats
+            ? result.summary.sceneSnapStats.snappedStarts + result.summary.sceneSnapStats.snappedEnds
+            : 0;
           setQueue((prev) =>
             prev.map((q) => (q.id === item.id ? { ...q, status: 'done', result } : q)),
           );
-          await applyResultToStage(result, item.id);
+          await applyResultToStage(
+            result,
+            item.id,
+            useLiveSegments
+              ? {
+                  keepModelLabel: prevModelLabel,
+                  undoSnapshot: prevSnapshot,
+                  keepProofreadDiffs: result.segments.length === segments.length,
+                }
+              : undefined,
+          );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (batchCancelRef.current || /已取消/.test(msg)) {
@@ -623,9 +815,12 @@ export default function App() {
       } else {
         const finished = targets[0];
         const emptySuffix = settings.exportEmptyTiming ? ' · 已导出纯空轴' : '';
+        const sceneSuffix = lastSceneSnaps > 0 ? `，切镜吸附 ${lastSceneSnaps} 处` : '';
         setNotice({
           type: 'ok',
-          text: `完成！${getBaseName(finished.filePath)}${emptySuffix}`,
+          text: lastCrossStats
+            ? `跨语种调轴完成！${lastCrossStats.semanticMappedCount ? `语义匹配 ${lastCrossStats.semanticMappedCount} 行，` : ''}分段 ${lastCrossStats.splits} 处，精修 ${lastCrossStats.snappedCount} 行${sceneSuffix}（可点「撤销上一步」对比恢复）${emptySuffix}`
+            : `完成！${getBaseName(finished.filePath)}${sceneSuffix}${emptySuffix}`,
         });
       }
     } finally {
@@ -692,6 +887,196 @@ export default function App() {
 
   const handleUpdateText = (index: number, text: string) => {
     mutateSegments((prev) => prev.map((s, i) => (i === index ? { ...s, text } : s)));
+    if (proofreadDiffs[index] !== undefined && text === proofreadDiffs[index]) {
+      setProofreadDiffs((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+    }
+  };
+
+  const handleRevertProofreadLine = (index: number) => {
+    const orig = proofreadDiffs[index];
+    if (orig === undefined) return;
+    mutateSegments((prev) => prev.map((s, i) => (i === index ? { ...s, text: orig } : s)));
+    setProofreadDiffs((prev) => {
+      const next = { ...prev };
+      delete next[index];
+      return next;
+    });
+  };
+
+  const handleUpdateTranslation = (index: number, translation: string) => {
+    mutateSegments((prev) => prev.map((s, i) => (i === index ? { ...s, translation } : s)));
+  };
+
+  const handleRunLlm = async (mode: 'proofread' | 'translate') => {
+    if (segments.length === 0 || llmBusyMode) return;
+    if (!settings.llm?.baseUrl.trim() || !settings.llm?.apiKey.trim() || !settings.llm?.model.trim()) {
+      setNotice({
+        type: 'err',
+        text: '请先在右上角「设置 → 云端 AI 接口」填写 LLM Base URL、API Key 与模型名。',
+      });
+      setSettingsOpen(true);
+      return;
+    }
+    const snapshot = segments.map((s) => ({ ...s }));
+    setLlmBusyMode(mode);
+    setLlmProgress({
+      mode,
+      percent: 5,
+      message: mode === 'proofread' ? '正在启动 AI 校对…' : '正在启动 AI 翻译…',
+    });
+    setNotice(null);
+    try {
+      const res = await window.autosub.runLlmTask({
+        mode,
+        segments,
+        language,
+      });
+      setAiUndoSnapshot(snapshot);
+      mutateSegments(() => res.segments);
+      if (mode === 'proofread') {
+        const diffs: Record<number, string> = {};
+        for (let i = 0; i < res.segments.length; i++) {
+          if (snapshot[i] && res.segments[i].text !== snapshot[i].text) {
+            diffs[i] = snapshot[i].text;
+          }
+        }
+        setProofreadDiffs(diffs);
+        const skipNote =
+          res.skippedLines > 0 ? `（另有 ${res.skippedLines} 行因接口超时保留原文）` : '';
+        setNotice({
+          type: 'ok',
+          text:
+            res.changedCount > 0
+              ? `AI 校对完成！共修改 ${res.changedCount} / ${res.segments.length} 行，可点「仅看已改」逐行复核或还原${skipNote}`
+              : `AI 校对完成，未发现需要修改的错字（共 ${res.segments.length} 行）${skipNote}`,
+        });
+      } else {
+        const skipNote =
+          res.skippedLines > 0 ? `（另有 ${res.skippedLines} 行因接口超时暂未翻译）` : '';
+        setNotice({
+          type: 'ok',
+          text: `AI 翻译完成（共 ${res.changedCount} 行）！导出 ASS/SRT 时将自动双语排版${skipNote}`,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setNotice({
+        type: /已取消/.test(msg) ? 'ok' : 'err',
+        text: /已取消/.test(msg) ? '已取消 AI 任务' : msg,
+      });
+    } finally {
+      setLlmBusyMode(null);
+      setLlmProgress(null);
+    }
+  };
+
+  const handleCancelLlm = () => {
+    void window.autosub.cancelLlmTask();
+  };
+
+  const handleRealignCurrentSegments = async () => {
+    if (running || llmBusyMode || segments.length === 0) return;
+    const targetItem =
+      (loadedQueueId ? queue.find((q) => q.id === loadedQueueId) : null) ?? activeItem;
+    if (!targetItem?.filePath) {
+      setNotice({
+        type: 'err',
+        text: '请先拖入或添加对应的视频 / 音频文件，再点击「按字重对齐」。',
+      });
+      return;
+    }
+    const effectiveAlignerId = isCrossLingual
+      ? settings.alignerId
+      : settings.alignerId === 'nyra'
+        ? 'nyra'
+        : qwen3Ready
+          ? 'qwen3'
+          : 'passthrough';
+    if (!isCrossLingual && effectiveAlignerId === 'passthrough') {
+      setNotice({
+        type: 'err',
+        text: '精轴引擎尚未安装，请先在右上角「模型」中一键安装 Qwen3-ForcedAligner。',
+      });
+      setModelsOpen(true);
+      return;
+    }
+
+    const snapshot = segments.map((s) => ({ ...s }));
+    const prevModelLabel = lastModel || '当前字幕';
+    batchCancelRef.current = false;
+    setRunning(true);
+    setNotice(null);
+    setProgress({
+      stage: 'prepare',
+      percent: 5,
+      message: isCrossLingual ? '正在启动跨语种精调轴…' : '正在按当前字幕启动精对齐…',
+    });
+
+    try {
+      const result = await window.autosub.runPipeline({
+        inputPath: targetItem.filePath,
+        language,
+        chunkingMode,
+        alignerId: effectiveAlignerId,
+        existingSegments: segments,
+        preserveLineCount: true,
+        alignMode: isCrossLingual ? 'cross-lingual' : 'phonetic',
+        sceneSnapEnabled: settings.sceneSnapEnabled,
+        crossLingualUseLlm: settings.crossLingualUseLlm,
+        reuseWav: true,
+        audioStreamIndex: targetItem.selectedAudioIndex,
+        saveNextToVideo: settings.saveNextToVideo,
+        exportEmptyTiming: settings.exportEmptyTiming,
+      });
+      setQueue((prev) =>
+        prev.map((q) => (q.id === targetItem.id ? { ...q, status: 'done', result } : q)),
+      );
+      await applyResultToStage(result, targetItem.id, {
+        keepModelLabel: prevModelLabel,
+        undoSnapshot: snapshot,
+        keepProofreadDiffs: result.segments.length === segments.length,
+      });
+      await refreshAligners();
+      const cs = result.summary.crossLingualStats;
+      const sc = result.summary.sceneSnapStats;
+      const scCount = sc ? sc.snappedStarts + sc.snappedEnds : 0;
+      const sceneSuffix = scCount > 0 ? `，切镜吸附 ${scCount} 处` : '';
+      setNotice({
+        type: 'ok',
+        text: cs
+          ? `跨语种精调轴完成！${cs.semanticMappedCount ? `语义匹配 ${cs.semanticMappedCount} 行，` : ''}分段 ${cs.splits} 处，精修 ${cs.snappedCount} 行${sceneSuffix}，耗时 ${(result.summary.totalElapsedMs / 1000).toFixed(1)} s（可点「撤销上一步」对比恢复）`
+          : `已按当前字幕完成精对齐（${result.segments.length} 行${sceneSuffix}，耗时 ${(result.summary.totalElapsedMs / 1000).toFixed(1)} s，可点「撤销上一步」对比恢复）`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (batchCancelRef.current || /已取消/.test(msg)) {
+        setNotice({ type: 'ok', text: '已取消重对齐任务' });
+      } else {
+        setNotice({ type: 'err', text: msg || '重对齐失败' });
+      }
+      setProgress(null);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleUndoAi = () => {
+    if (!aiUndoSnapshot) return;
+    const restored = aiUndoSnapshot;
+    mutateSegments(() => restored);
+    setAiUndoSnapshot(null);
+    setProofreadDiffs({});
+    setNotice({ type: 'ok', text: '已撤销上一步操作（AI 校对 / 翻译 / 重对齐）。' });
+  };
+
+  const handleClearTranslations = () => {
+    setAiUndoSnapshot(segments.map((s) => ({ ...s })));
+    mutateSegments((prev) => prev.map((s) => ({ ...s, translation: undefined })));
+    setNotice({ type: 'ok', text: '已清除译文，恢复为单语字幕。' });
   };
 
   const handleNudgeTime = (index: number, field: 'start' | 'end', deltaSec: number) => {
@@ -721,13 +1106,35 @@ export default function App() {
         ...cur,
         end: nxt.end,
         text: `${cur.text}${sep}${nxt.text}`.trim(),
+        translation:
+          cur.translation || nxt.translation
+            ? `${cur.translation ?? ''}${cur.translation && nxt.translation ? ' ' : ''}${nxt.translation ?? ''}`.trim()
+            : undefined,
       };
       return [...prev.slice(0, index), merged, ...prev.slice(index + 2)];
+    });
+    setProofreadDiffs((prev) => {
+      const next: Record<number, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const idx = Number(k);
+        if (idx === index || idx === index + 1) continue;
+        next[idx > index + 1 ? idx - 1 : idx] = v;
+      }
+      return next;
     });
   };
 
   const handleDelete = (index: number) => {
     mutateSegments((prev) => prev.filter((_, i) => i !== index));
+    setProofreadDiffs((prev) => {
+      const next: Record<number, string> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const idx = Number(k);
+        if (idx === index) continue;
+        next[idx > index ? idx - 1 : idx] = v;
+      }
+      return next;
+    });
   };
 
   const handleExport = async (ext: 'ass' | 'srt') => {
@@ -827,8 +1234,8 @@ export default function App() {
               onDrop={handleDrop}
             >
               <Upload size={17} color="#38bdf8" />
-              <div className="dropzone-title">添加视频或音频（支持多选）</div>
-              <div className="dropzone-sub">MKV · MP4 · WAV · MP3 · FLAC</div>
+              <div className="dropzone-title">添加视频、音频或字幕（支持拖拽）</div>
+              <div className="dropzone-sub">MKV · MP4 · WAV · ASS · SRT</div>
             </div>
 
             <div className="step-actions-row">
@@ -838,16 +1245,16 @@ export default function App() {
                 disabled={running}
                 onClick={() => void handlePickMediaFolder()}
               >
-                <FolderOpen size={13} /> 整季文件夹
+                <FolderOpen size={13} /> 添加文件夹
               </button>
               <button
                 type="button"
                 className="btn btn-ghost"
                 disabled={running || queue.length >= 2}
-                title={queue.length >= 2 ? '仅单集模式支持导入台本贴轴' : '导入已有台本一字不改贴轴'}
+                title={queue.length >= 2 ? '仅单集模式支持导入字幕对轴' : '导入已有字幕或文稿（.srt / .ass / .txt）重新精准对轴'}
                 onClick={() => void handlePickScript()}
               >
-                <FileText size={13} /> 导入台本
+                <FileText size={13} /> 导入字幕
               </button>
             </div>
 
@@ -947,12 +1354,12 @@ export default function App() {
               <div className="file-pill" title={scriptInfo.filePath}>
                 <FileText size={14} color="#10b981" />
                 <span className="file-pill-name">
-                  台本：{getBaseName(scriptInfo.filePath)}（{scriptInfo.lineCount} 行）
+                  字幕：{getBaseName(scriptInfo.filePath)}（{segments.length > 0 ? segments.length : scriptInfo.lineCount} 行）
                 </span>
                 <button
                   type="button"
                   className="btn-icon"
-                  title="移除台本"
+                  title="移除字幕"
                   onClick={() => setScriptInfo(null)}
                 >
                   <X size={13} />
@@ -1069,12 +1476,54 @@ export default function App() {
                 />
                 <span>导出纯空轴（仅时间无文字）</span>
               </label>
+              <label
+                className="check-row"
+                title="自动检测画面切镜帧，将附近字幕起止吸附到切镜点（Aegisub 人工精轴手感）"
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.sceneSnapEnabled}
+                  onChange={(e) =>
+                    void handleSaveSettings({ ...settings, sceneSnapEnabled: e.target.checked })
+                  }
+                />
+                <span>画面切镜吸附</span>
+              </label>
+              {isCrossLingual && queue.length <= 1 && (
+                <label
+                  className="check-row"
+                  title="开启后将调用「设置 → 云端 AI 接口」中的 LLM 按语义把中文字幕挂到对应外语开口上（不勾选则 100% 纯本地离线调轴）"
+                >
+                  <input
+                    type="checkbox"
+                    checked={settings.crossLingualUseLlm}
+                    onChange={(e) => {
+                      const nextVal = e.target.checked;
+                      if (
+                        nextVal &&
+                        (!settings.llm?.baseUrl.trim() ||
+                          !settings.llm?.apiKey.trim() ||
+                          !settings.llm?.model.trim())
+                      ) {
+                        setNotice({
+                          type: 'err',
+                          text: '请先在右上角「设置 → 云端 AI 接口」填写 LLM 接口信息后再开启 AI 语义挂轴。',
+                        });
+                        setSettingsOpen(true);
+                        return;
+                      }
+                      void handleSaveSettings({ ...settings, crossLingualUseLlm: nextVal });
+                    }}
+                  />
+                  <span>AI 语义挂轴（需联网）</span>
+                </label>
+              )}
             </div>
 
             <button
               type="button"
               className="btn btn-primary"
-              disabled={queue.length === 0 || running}
+              disabled={queue.length === 0 || running || llmBusyMode !== null}
               onClick={() => void handleStart()}
             >
               {running ? (
@@ -1089,7 +1538,9 @@ export default function App() {
                 : queue.length >= 2
                   ? `开始批量打轴（${queue.length} 集）`
                   : scriptInfo
-                    ? '按台本精对齐'
+                    ? isCrossLingual
+                      ? '跨语种精调轴'
+                      : '按字幕精对齐'
                     : '开始生成时间轴'}
             </button>
 
@@ -1155,21 +1606,21 @@ export default function App() {
           </section>
         </aside>
 
-        <main className="stage">
-          {segments.length === 0 || !wavPath ? (
-            <div
-              className={`empty-stage ${dragging ? 'dragging' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={handleDrop}
-            >
+        <main
+          className="stage"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
+          {segments.length === 0 ? (
+            <div className={`empty-stage ${dragging ? 'dragging' : ''}`}>
               <VoxCueLogo size={60} />
-              <h2 className="empty-title">拖入视频或整季文件夹，开始打轴</h2>
+              <h2 className="empty-title">拖入视频、文件夹或字幕文件</h2>
               <p className="empty-desc">
-                本地高速识别与精修时间轴 · 支持中 / 英 / 日及导入台本贴轴
+                支持本地高速识别打轴，或直接拖入 .ass / .srt 编辑、AI 校对与双语翻译
               </p>
               <div className="empty-cta-row">
                 <button
@@ -1186,7 +1637,7 @@ export default function App() {
                   style={{ padding: '9px 16px' }}
                   onClick={() => void handlePickMediaFolder()}
                 >
-                  <FolderOpen size={14} /> 导入整季文件夹
+                  <FolderOpen size={14} /> 添加文件夹
                 </button>
               </div>
               <div className="empty-formats">
@@ -1195,33 +1646,48 @@ export default function App() {
                 <span className="format-pill">WAV</span>
                 <span className="format-pill">MP3</span>
                 <span className="format-pill">FLAC</span>
-                <span className="format-pill">ASS / SRT 输出</span>
+                <span className="format-pill">ASS / SRT 导入与输出</span>
               </div>
             </div>
           ) : (
             <>
-              <WaveformPlayer
-                wavPath={wavPath}
-                peaks={peaks}
-                durationSec={durationSec}
-                segments={segments}
-                activeIndex={activeIndex}
-                audioRef={audioRef}
-                currentTime={currentTime}
-                isPlaying={isPlaying}
-                onSeek={handleSeek}
-                onTogglePlay={handleTogglePlay}
-                onJumpPrev={handleJumpPrev}
-                onJumpNext={handleJumpNext}
-              />
+              {wavPath && (
+                <WaveformPlayer
+                  wavPath={wavPath}
+                  peaks={peaks}
+                  durationSec={durationSec}
+                  segments={segments}
+                  activeIndex={activeIndex}
+                  audioRef={audioRef}
+                  currentTime={currentTime}
+                  isPlaying={isPlaying}
+                  onSeek={handleSeek}
+                  onTogglePlay={handleTogglePlay}
+                  onJumpPrev={handleJumpPrev}
+                  onJumpNext={handleJumpNext}
+                />
+              )}
 
               <SubtitleList
                 segments={segments}
                 activeIndex={activeIndex}
                 modelName={lastModel}
                 alignerId={lastAlignerId}
+                llmBusyMode={llmBusyMode}
+                llmProgress={llmProgress}
+                realignBusy={running}
+                isCrossLingual={isCrossLingual}
+                canUndoAi={aiUndoSnapshot !== null}
+                proofreadDiffs={proofreadDiffs}
+                onRunLlm={(mode) => void handleRunLlm(mode)}
+                onCancelLlm={handleCancelLlm}
+                onRealignCurrent={() => void handleRealignCurrentSegments()}
+                onUndoAi={handleUndoAi}
+                onClearTranslations={handleClearTranslations}
+                onRevertProofreadLine={handleRevertProofreadLine}
                 onPlaySegment={handlePlaySegment}
                 onUpdateText={handleUpdateText}
+                onUpdateTranslation={handleUpdateTranslation}
                 onNudgeTime={handleNudgeTime}
                 onMergeNext={handleMergeNext}
                 onDelete={handleDelete}

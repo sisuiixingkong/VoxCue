@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DownloadMirror, EngineInstallProgress, ManagedEngineId } from './types';
@@ -29,6 +29,18 @@ const FUNASR_MODELS = [
   },
 ];
 
+const DOMESTIC_PYPI_MIRRORS = [
+  'https://mirrors.aliyun.com/pypi/simple/',
+  'https://mirrors.cloud.tencent.com/pypi/simple/',
+  'https://repo.huaweicloud.com/repository/pypi/simple/',
+  'https://pypi.org/simple/',
+];
+
+const OFFICIAL_PYPI_MIRRORS = [
+  'https://pypi.org/simple/',
+  'https://mirrors.aliyun.com/pypi/simple/',
+];
+
 function resolveUvBinary(preferredPath?: string): string {
   if (preferredPath && preferredPath.trim()) {
     const p = preferredPath.trim();
@@ -42,7 +54,12 @@ function resolveUvBinary(preferredPath?: string): string {
   const pathCheck = spawnSync('uv', ['--version'], { windowsHide: true, stdio: 'ignore' });
   if (pathCheck.status === 0) return 'uv';
 
-  const homeUv = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'uv.exe' : 'uv');
+  const homeUv = path.join(
+    os.homedir(),
+    '.local',
+    'bin',
+    process.platform === 'win32' ? 'uv.exe' : 'uv',
+  );
   if (existsSync(homeUv)) return homeUv;
 
   throw new Error('未找到 uv 安装器（bin\\uv.exe），请重新下载完整安装包或手动安装 uv。');
@@ -176,6 +193,136 @@ function canPythonImport(pythonExe: string, modules: string[], env: NodeJS.Proce
   return res.status === 0;
 }
 
+/**
+ * Locate a concrete extracted CPython 3.12.x executable inside uv's install directory,
+ * ignoring minor-version NTFS junction folders (e.g. `cpython-3.12-windows-x86_64-none`)
+ * that can fail under Windows 11 RedirectionGuard (os error 448).
+ */
+export function findExtractedManagedPython(uvPythonDir: string): string | null {
+  if (!existsSync(uvPythonDir)) return null;
+  try {
+    const entries = readdirSync(uvPythonDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^cpython-3\.12\.\d+/i.test(e.name))
+      .map((e) => e.name)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+
+    for (const dirName of entries) {
+      const candidate =
+        process.platform === 'win32'
+          ? path.join(uvPythonDir, dirName, 'python.exe')
+          : path.join(uvPythonDir, dirName, 'bin', 'python3');
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Quickly probe whether a PyPI simple mirror is reachable and not returning 403/5xx.
+ */
+export async function probePypiMirror(url: string, signal?: AbortSignal): Promise<boolean> {
+  const base = url.endsWith('/') ? url : `${url}/`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(`${base}pip/`, {
+      method: 'HEAD',
+      headers: { 'User-Agent': 'uv/0.12.23' },
+      signal: ctrl.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function orderHealthyMirrors(
+  mirrors: string[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const healthy: string[] = [];
+  const rest: string[] = [];
+  for (const m of mirrors) {
+    if (signal?.aborted) throw new Error('已取消安装');
+    if (await probePypiMirror(m, signal)) {
+      healthy.push(m);
+      if (healthy.length >= 2) {
+        // Keep the first couple verified mirrors ahead without delaying unnecessarily
+        rest.push(...mirrors.slice(mirrors.indexOf(m) + 1));
+        break;
+      }
+    } else {
+      rest.push(m);
+    }
+  }
+  return [...healthy, ...rest];
+}
+
+function isRetryableMirrorError(output: string): boolean {
+  return /(403\s*Forbidden|404\s*Not Found|50\d|timeout|timed out|connection|failed to fetch|ssl|eof|reset|no solution found)/i.test(
+    output,
+  );
+}
+
+async function runUvPipWithFallback(
+  uvBin: string,
+  venvPython: string,
+  packages: string[],
+  env: NodeJS.ProcessEnv,
+  mirrors: string[],
+  options: {
+    torchIndexUrl?: string;
+    signal?: AbortSignal;
+    onLine?: (line: string) => void;
+    onMirrorSwitch?: (mirror: string, attempt: number, total: number) => void;
+  },
+): Promise<void> {
+  const ordered = await orderHealthyMirrors(mirrors, options.signal);
+  let lastErr = '';
+
+  for (let i = 0; i < ordered.length; i++) {
+    if (options.signal?.aborted) throw new Error('已取消安装');
+    const mirror = ordered[i];
+    if (i > 0) {
+      options.onMirrorSwitch?.(mirror, i + 1, ordered.length);
+    }
+
+    const args = ['pip', 'install', '--python', venvPython, '--link-mode', 'copy', ...packages];
+    if (options.torchIndexUrl) {
+      args.push(
+        '--index-url',
+        options.torchIndexUrl,
+        '--extra-index-url',
+        mirror,
+        '--index-strategy',
+        'unsafe-best-match',
+      );
+    } else {
+      args.push('--default-index', mirror);
+    }
+
+    const res = await runCommand(uvBin, args, env, options.signal, options.onLine);
+    if (res.exitCode === 0) return;
+
+    lastErr = res.stderr.trim() || res.stdout.trim();
+    if (i < ordered.length - 1 && isRetryableMirrorError(lastErr)) {
+      continue;
+    }
+    break;
+  }
+
+  throw new Error(lastErr || '依赖安装失败');
+}
+
 function findLocalModelScopeDir(modelsRoot: string, repoId: string): boolean {
   const [org, name] = repoId.split('/');
   return [
@@ -188,10 +335,34 @@ function findLocalModelScopeDir(modelsRoot: string, repoId: string): boolean {
   ].some((d) => existsSync(d));
 }
 
+async function createVenvFromConcretePython(
+  uvBin: string,
+  concretePython: string,
+  venvDir: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+  onLine?: (line: string) => void,
+): Promise<boolean> {
+  const uvRes = await runCommand(
+    uvBin,
+    ['venv', venvDir, '--python', concretePython, '--link-mode', 'copy'],
+    env,
+    signal,
+    onLine,
+  );
+  if (uvRes.exitCode === 0) return true;
+
+  // Fallback directly to Python stdlib venv (creates zero NTFS junctions under RedirectionGuard)
+  const pyRes = await runCommand(concretePython, ['-m', 'venv', venvDir], env, signal, onLine);
+  return pyRes.exitCode === 0;
+}
+
 /**
  * One-click installer for optional Python-backed engines (Qwen3-ForcedAligner-0.6B
  * and FunASR Paraformer-zh). Uses uv to provision an isolated Python 3.12 venv
- * strictly inside `qwen3Dir` (never C:\ drive) and downloads weights via ModelScope.
+ * strictly inside `qwen3Dir` (never C:\ drive), bypasses Windows RedirectionGuard
+ * NTFS junction errors (os error 448), rotates healthy PyPI mirrors to avoid 403s,
+ * and downloads weights via ModelScope.
  */
 export async function installManagedEngine(
   engine: ManagedEngineId,
@@ -223,6 +394,7 @@ export async function installManagedEngine(
     UV_CACHE_DIR: uvCacheDir,
     UV_PYTHON_INSTALL_DIR: uvPythonDir,
     UV_PYTHON_PREFERENCE: 'managed',
+    UV_LINK_MODE: 'copy',
     PIP_CACHE_DIR: uvCacheDir,
     TMP: tmpDir,
     TEMP: tmpDir,
@@ -231,32 +403,70 @@ export async function installManagedEngine(
     DISABLE_MODEL_SOURCE_CHECK: 'True',
   };
 
-  if (options.proxyUrl && options.proxyUrl.trim()) {
-    baseEnv.HTTP_PROXY = options.proxyUrl.trim();
-    baseEnv.HTTPS_PROXY = options.proxyUrl.trim();
-  } else if (options.downloadMirror === 'hf-mirror') {
-    baseEnv.UV_DEFAULT_INDEX = 'https://pypi.tuna.tsinghua.edu.cn/simple';
+  const hasProxy = Boolean(options.proxyUrl && options.proxyUrl.trim());
+  if (hasProxy) {
+    baseEnv.HTTP_PROXY = options.proxyUrl!.trim();
+    baseEnv.HTTPS_PROXY = options.proxyUrl!.trim();
   }
+  const mirrors =
+    options.downloadMirror === 'hf-mirror' && !hasProxy
+      ? DOMESTIC_PYPI_MIRRORS
+      : OFFICIAL_PYPI_MIRRORS;
 
   try {
     emit(5, '正在检查独立 Python 运行环境…');
 
-    // Stage 1: Provision isolated Python 3.12 venv + PyTorch
+    // Stage 1: Provision isolated Python 3.12 venv (with os error 448 RedirectionGuard bypass)
     if (!existsSync(venvPython)) {
       emit(10, '正在自动配置 Python 3.12 独立环境（无需手动安装）…');
-      const venvRes = await runCommand(
-        uvBin,
-        ['venv', venvDir, '--python', '3.12'],
-        baseEnv,
-        options.signal,
-        (line) => {
-          if (/download|install|cpython/i.test(line)) {
-            emit(14, `配置 Python 环境：${line.slice(0, 60)}`);
+      const existingConcrete = findExtractedManagedPython(uvPythonDir);
+      let venvReady = false;
+
+      if (existingConcrete) {
+        emit(13, '检测到已下载的 Python 3.12，正在创建独立环境…');
+        venvReady = await createVenvFromConcretePython(
+          uvBin,
+          existingConcrete,
+          venvDir,
+          baseEnv,
+          options.signal,
+        );
+      }
+
+      if (!venvReady) {
+        const venvRes = await runCommand(
+          uvBin,
+          ['venv', venvDir, '--python', '3.12', '--link-mode', 'copy'],
+          baseEnv,
+          options.signal,
+          (line) => {
+            if (/download|install|cpython/i.test(line)) {
+              emit(14, `配置 Python 环境：${line.slice(0, 60)}`);
+            }
+          },
+        );
+        if (venvRes.exitCode === 0) {
+          venvReady = true;
+        } else {
+          // Even when uv hits os error 448 creating its minor-version NTFS junction,
+          // the concrete cpython-3.12.x\python.exe is already extracted on disk!
+          const extracted = findExtractedManagedPython(uvPythonDir);
+          if (extracted) {
+            emit(16, '已绕过系统链接限制，正在使用实文件 Python 创建环境…');
+            venvReady = await createVenvFromConcretePython(
+              uvBin,
+              extracted,
+              venvDir,
+              baseEnv,
+              options.signal,
+            );
           }
-        },
-      );
-      if (venvRes.exitCode !== 0) {
-        throw new Error(`创建 Python 环境失败：${venvRes.stderr.trim() || venvRes.stdout.trim()}`);
+          if (!venvReady) {
+            throw new Error(
+              `创建 Python 环境失败：${venvRes.stderr.trim() || venvRes.stdout.trim()}`,
+            );
+          }
+        }
       }
     }
 
@@ -271,28 +481,30 @@ export async function installManagedEngine(
           ? '检测到 NVIDIA 显卡，正在安装 PyTorch GPU 加速版（体积较大，请耐心等待）…'
           : '正在安装 PyTorch CPU 版…',
       );
-      const torchRes = await runCommand(
-        uvBin,
-        [
-          'pip',
-          'install',
-          '--python',
+      try {
+        await runUvPipWithFallback(
+          uvBin,
           venvPython,
-          'torch==2.6.0',
-          'torchaudio==2.6.0',
-          '--index-url',
-          torchIndexUrl,
-        ],
-        baseEnv,
-        options.signal,
-        (line) => {
-          if (/download|installed|prepared|resolved/i.test(line)) {
-            emit(32, `安装 PyTorch：${line.slice(0, 60)}`);
-          }
-        },
-      );
-      if (torchRes.exitCode !== 0) {
-        throw new Error(`安装 PyTorch 失败：${torchRes.stderr.trim() || torchRes.stdout.trim()}`);
+          ['torch==2.6.0', 'torchaudio==2.6.0'],
+          baseEnv,
+          mirrors,
+          {
+            torchIndexUrl,
+            signal: options.signal,
+            onMirrorSwitch: (m, idx, total) => {
+              const host = m.replace(/^https?:\/\//, '').split('/')[0];
+              emit(25, `镜像源受限，正在切换备用源（${idx}/${total}：${host}）…`);
+            },
+            onLine: (line) => {
+              if (/download|installed|prepared|resolved/i.test(line)) {
+                emit(32, `安装 PyTorch：${line.slice(0, 60)}`);
+              }
+            },
+          },
+        );
+      } catch (err) {
+        if (options.signal?.aborted) throw new Error('已取消安装');
+        throw new Error(`安装 PyTorch 失败：${err instanceof Error ? err.message : String(err)}`);
       }
     } else {
       emit(42, '已检测到 PyTorch 运行环境，直接复用');
@@ -300,21 +512,35 @@ export async function installManagedEngine(
 
     // Stage 2 & 3: Engine-specific packages + ModelScope weights
     if (engine === 'qwen3') {
-      if (!canPythonImport(venvPython, ['qwen_asr', 'soundfile', 'librosa', 'modelscope'], baseEnv)) {
+      if (
+        !canPythonImport(venvPython, ['qwen_asr', 'soundfile', 'librosa', 'modelscope'], baseEnv)
+      ) {
         emit(50, '正在安装 Qwen3-ForcedAligner 依赖包…');
-        const pkgRes = await runCommand(
-          uvBin,
-          ['pip', 'install', '--python', venvPython, 'qwen-asr', 'soundfile', 'librosa', 'modelscope'],
-          baseEnv,
-          options.signal,
-          (line) => {
-            if (/download|installed|prepared|resolved/i.test(line)) {
-              emit(56, `安装依赖：${line.slice(0, 60)}`);
-            }
-          },
-        );
-        if (pkgRes.exitCode !== 0) {
-          throw new Error(`安装 qwen-asr 依赖失败：${pkgRes.stderr.trim() || pkgRes.stdout.trim()}`);
+        try {
+          await runUvPipWithFallback(
+            uvBin,
+            venvPython,
+            ['qwen-asr', 'soundfile', 'librosa', 'modelscope'],
+            baseEnv,
+            mirrors,
+            {
+              signal: options.signal,
+              onMirrorSwitch: (m, idx, total) => {
+                const host = m.replace(/^https?:\/\//, '').split('/')[0];
+                emit(52, `镜像源受限，正在切换备用源（${idx}/${total}：${host}）…`);
+              },
+              onLine: (line) => {
+                if (/download|installed|prepared|resolved/i.test(line)) {
+                  emit(56, `安装依赖：${line.slice(0, 60)}`);
+                }
+              },
+            },
+          );
+        } catch (err) {
+          if (options.signal?.aborted) throw new Error('已取消安装');
+          throw new Error(
+            `安装 qwen-asr 依赖失败：${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       } else {
         emit(62, 'qwen-asr 依赖已就绪');
@@ -330,18 +556,25 @@ export async function installManagedEngine(
           HF_HOME: path.join(qwen3Dir, 'models'),
         };
         const pyScript = [
-          'import os, sys',
           'from modelscope import snapshot_download',
           `snapshot_download("Qwen/Qwen3-ForcedAligner-0.6B", local_dir=${JSON.stringify(targetModelDir)}, max_workers=4)`,
           'print("MODELSCOPE_DONE")',
         ].join('; ');
-        const dlRes = await runCommand(venvPython, ['-c', pyScript], msEnv, options.signal, (line) => {
-          if (/download|%|\d+M|\d+G/i.test(line)) {
-            emit(82, `下载 Qwen3 模型：${line.slice(0, 60)}`);
-          }
-        });
+        const dlRes = await runCommand(
+          venvPython,
+          ['-c', pyScript],
+          msEnv,
+          options.signal,
+          (line) => {
+            if (/download|%|\d+M|\d+G/i.test(line)) {
+              emit(82, `下载 Qwen3 模型：${line.slice(0, 60)}`);
+            }
+          },
+        );
         if (dlRes.exitCode !== 0 || !existsSync(path.join(targetModelDir, 'config.json'))) {
-          throw new Error(`下载 Qwen3-ForcedAligner 模型失败：${dlRes.stderr.trim() || dlRes.stdout.trim()}`);
+          throw new Error(
+            `下载 Qwen3-ForcedAligner 模型失败：${dlRes.stderr.trim() || dlRes.stdout.trim()}`,
+          );
         }
       }
 
@@ -352,19 +585,31 @@ export async function installManagedEngine(
     // FunASR Paraformer-zh
     if (!canPythonImport(venvPython, ['funasr', 'jieba', 'modelscope'], baseEnv)) {
       emit(50, '正在安装 FunASR Paraformer-zh 依赖包…');
-      const pkgRes = await runCommand(
-        uvBin,
-        ['pip', 'install', '--python', venvPython, 'funasr', 'jieba', 'modelscope'],
-        baseEnv,
-        options.signal,
-        (line) => {
-          if (/download|installed|prepared|resolved/i.test(line)) {
-            emit(56, `安装依赖：${line.slice(0, 60)}`);
-          }
-        },
-      );
-      if (pkgRes.exitCode !== 0) {
-        throw new Error(`安装 FunASR 依赖失败：${pkgRes.stderr.trim() || pkgRes.stdout.trim()}`);
+      try {
+        await runUvPipWithFallback(
+          uvBin,
+          venvPython,
+          ['funasr', 'jieba', 'modelscope'],
+          baseEnv,
+          mirrors,
+          {
+            signal: options.signal,
+            onMirrorSwitch: (m, idx, total) => {
+              const host = m.replace(/^https?:\/\//, '').split('/')[0];
+              emit(52, `镜像源受限，正在切换备用源（${idx}/${total}：${host}）…`);
+            },
+            onLine: (line) => {
+              if (/download|installed|prepared|resolved/i.test(line)) {
+                emit(56, `安装依赖：${line.slice(0, 60)}`);
+              }
+            },
+          },
+        );
+      } catch (err) {
+        if (options.signal?.aborted) throw new Error('已取消安装');
+        throw new Error(
+          `安装 FunASR 依赖失败：${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     } else {
       emit(62, 'FunASR 依赖已就绪');
@@ -394,13 +639,21 @@ export async function installManagedEngine(
         `snapshot_download(${JSON.stringify(m.repoId)}, local_dir=${JSON.stringify(localDir)}, max_workers=4)`,
         'print("MODELSCOPE_DONE")',
       ].join('; ');
-      const dlRes = await runCommand(venvPython, ['-c', pyScript], msEnv, options.signal, (line) => {
-        if (/download|%|\d+M|\d+G/i.test(line)) {
-          emit(basePct + 5, `下载 ${m.shortName}：${line.slice(0, 56)}`);
-        }
-      });
+      const dlRes = await runCommand(
+        venvPython,
+        ['-c', pyScript],
+        msEnv,
+        options.signal,
+        (line) => {
+          if (/download|%|\d+M|\d+G/i.test(line)) {
+            emit(basePct + 5, `下载 ${m.shortName}：${line.slice(0, 56)}`);
+          }
+        },
+      );
       if (dlRes.exitCode !== 0 || !findLocalModelScopeDir(funasrRoot, m.repoId)) {
-        throw new Error(`下载 ${m.shortName} 失败：${dlRes.stderr.trim() || dlRes.stdout.trim()}`);
+        throw new Error(
+          `下载 ${m.shortName} 失败：${dlRes.stderr.trim() || dlRes.stdout.trim()}`,
+        );
       }
     }
 

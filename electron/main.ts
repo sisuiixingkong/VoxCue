@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
   protocol,
   safeStorage,
   shell,
@@ -49,6 +50,7 @@ import type {
   StorageConfig,
   SubtitleAlignMode,
   SubtitleSegment,
+  ThemeMode,
 } from '../core/types';
 import {
   DEFAULT_APP_SETTINGS,
@@ -79,6 +81,11 @@ app.setPath('userData', LOCAL_APPDATA_DIR);
 app.setPath('sessionData', path.join(LOCAL_APPDATA_DIR, 'session'));
 app.setPath('crashDumps', path.join(LOCAL_APPDATA_DIR, 'crashDumps'));
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'autosub-media',
@@ -103,6 +110,29 @@ const activePullControllers = new Map<string, AbortController>();
 const activeEngineInstallControllers = new Map<ManagedEngineId, AbortController>();
 let managedQwen3Proc: ChildProcess | null = null;
 let managedQwen3Port = 0;
+let currentThemeMode: ThemeMode = 'system';
+
+function resolveDark(mode: ThemeMode): boolean {
+  if (mode === 'dark') return true;
+  if (mode === 'light') return false;
+  return nativeTheme.shouldUseDarkColors;
+}
+
+function applyWindowTheme(mode: ThemeMode): void {
+  currentThemeMode = mode;
+  nativeTheme.themeSource = mode;
+  const isDark = resolveDark(mode);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(isDark ? '#0a0b0e' : '#f4f6fa');
+    if (typeof mainWindow.setTitleBarOverlay === 'function') {
+      mainWindow.setTitleBarOverlay({
+        color: isDark ? '#0e1015' : '#ffffff',
+        symbolColor: isDark ? '#94a3b8' : '#475569',
+        height: 46,
+      });
+    }
+  }
+}
 
 function sendToRenderer(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -182,6 +212,49 @@ async function loadSettings(): Promise<AppSettings> {
         merged.qwen3Endpoint = '';
         dirty = true;
       }
+      // Self-heal stale absolute paths after moving or renaming a portable folder
+      if (
+        merged.speechBinPath &&
+        /[\\/]/.test(merged.speechBinPath) &&
+        !existsSync(merged.speechBinPath) &&
+        existsSync(runtimeDefaults.speechBinPath)
+      ) {
+        merged.speechBinPath = runtimeDefaults.speechBinPath;
+        dirty = true;
+      }
+      if (
+        merged.ffmpegPath &&
+        /[\\/]/.test(merged.ffmpegPath) &&
+        !existsSync(merged.ffmpegPath) &&
+        existsSync(runtimeDefaults.ffmpegPath)
+      ) {
+        merged.ffmpegPath = runtimeDefaults.ffmpegPath;
+        dirty = true;
+      }
+      if (
+        merged.qwen3Dir &&
+        !existsSync(merged.qwen3Dir) &&
+        existsSync(DEFAULT_QWEN3_DIR)
+      ) {
+        merged.qwen3Dir = DEFAULT_QWEN3_DIR;
+        dirty = true;
+      }
+      if (
+        merged.modelDir &&
+        !existsSync(merged.modelDir) &&
+        existsSync(DEFAULT_MODEL_DIR)
+      ) {
+        merged.modelDir = DEFAULT_MODEL_DIR;
+        dirty = true;
+      }
+      if (
+        merged.cacheDir &&
+        !existsSync(merged.cacheDir) &&
+        existsSync(DEFAULT_CACHE_DIR)
+      ) {
+        merged.cacheDir = DEFAULT_CACHE_DIR;
+        dirty = true;
+      }
       if (dirty) {
         await saveSettings(merged);
       }
@@ -206,6 +279,7 @@ async function saveSettings(next: AppSettings): Promise<AppSettings> {
     },
   };
   await writeFile(SETTINGS_FILE, JSON.stringify(toPersist, null, 2), 'utf8');
+  applyWindowTheme(next.theme ?? 'system');
   return next;
 }
 
@@ -387,6 +461,8 @@ async function ensureQwen3Running(
           HF_HOME: cacheDir,
           TMP: cacheDir,
           TEMP: cacheDir,
+          PYTHONUTF8: '1',
+          PYTHONIOENCODING: 'utf-8',
           PYTHONUNBUFFERED: '1',
         },
       },
@@ -656,20 +732,23 @@ function registerMediaProtocol(): void {
   });
 }
 
-function createWindow(): void {
+function createWindow(initialTheme: ThemeMode = 'system'): void {
+  currentThemeMode = initialTheme;
+  nativeTheme.themeSource = initialTheme;
+  const isDark = resolveDark(initialTheme);
   mainWindow = new BrowserWindow({
     width: 1340,
     height: 850,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#0a0b0e',
+    backgroundColor: isDark ? '#0a0b0e' : '#f4f6fa',
     title: 'VoxCue 声轴',
     icon: path.join(RESOURCE_ROOT, 'assets', 'VoxCue.ico'),
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#0e1015',
-      symbolColor: '#94a3b8',
+      color: isDark ? '#0e1015' : '#ffffff',
+      symbolColor: isDark ? '#94a3b8' : '#475569',
       height: 46,
     },
     webPreferences: {
@@ -690,6 +769,10 @@ function createWindow(): void {
 function registerIpcHandlers(): void {
   ipcMain.handle('settings:get', async () => loadSettings());
   ipcMain.handle('settings:save', async (_e, next: AppSettings) => saveSettings(next));
+  ipcMain.handle('ui:setTheme', (_e, theme: ThemeMode) => {
+    const mode: ThemeMode = theme === 'light' || theme === 'dark' ? theme : 'system';
+    applyWindowTheme(mode);
+  });
 
   ipcMain.handle('qwen3:status', async () => {
     const settings = await loadSettings();
@@ -1304,15 +1387,29 @@ function registerIpcHandlers(): void {
   );
 }
 
-app.whenReady().then(() => {
-  registerMediaProtocol();
-  registerIpcHandlers();
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
+
+  app.whenReady().then(async () => {
+    registerMediaProtocol();
+    registerIpcHandlers();
+    const initialSettings = await loadSettings();
+    createWindow(initialSettings.theme ?? 'system');
+
+    nativeTheme.on('updated', () => {
+      if (currentThemeMode === 'system') applyWindowTheme('system');
+    });
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow(currentThemeMode);
+    });
+  });
+}
 
 function cleanupAllBackgroundWork(): void {
   if (activePipelineController) {

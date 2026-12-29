@@ -2,6 +2,7 @@ export type LanguageMode = 'ja' | 'en' | 'zh' | 'auto';
 export type SubtitleAlignMode = 'auto' | 'phonetic' | 'cross-lingual';
 export type ChunkingMode = 'adaptive' | 'vad';
 export type DownloadMirror = 'hf-mirror' | 'huggingface';
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface WordTimestamp {
   text: string;
@@ -141,6 +142,8 @@ export interface ModelCatalogItem {
   partialBytes: number;
   path?: string;
   recommended?: boolean;
+  tier?: 'primary' | 'optional';
+  badge?: string;
 }
 
 export interface ModelPullProgress {
@@ -240,6 +243,8 @@ export interface AppSettings {
   exportEmptyTiming: boolean;
   sceneSnapEnabled: boolean;
   crossLingualUseLlm: boolean;
+  onboardingDismissed?: boolean;
+  theme?: ThemeMode;
   postProcess: PostProcessOptions;
   cloudAsr: CloudAsrSettings;
   llm: LlmSettings;
@@ -354,6 +359,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   exportEmptyTiming: false,
   sceneSnapEnabled: true,
   crossLingualUseLlm: false,
+  onboardingDismissed: false,
+  theme: 'system',
   postProcess: { ...DEFAULT_POST_PROCESS_OPTIONS },
   cloudAsr: {
     enabled: false,

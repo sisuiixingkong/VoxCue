@@ -1,32 +1,68 @@
 :root {
-  color-scheme: dark;
-  --bg: #0a0b0e;
-  --bg-elev: #0e1015;
-  --bg-card: #141720;
-  --bg-hover: #1b202c;
-  --bg-input: #0b0d12;
-  --border: rgb(255 255 255 / 0.08);
-  --border-strong: rgb(255 255 255 / 0.15);
-  --text: #f1f5f9;
-  --text-muted: #94a3b8;
-  --text-subtle: #64748b;
-  --accent: #3b82f6;
-  --accent-bright: #38bdf8;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgb(56 189 248 / 0.13);
+  color-scheme: light dark;
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+
+  --bg: light-dark(#f4f6fa, #0a0b0e);
+  --bg-elev: light-dark(#ffffff, #0e1015);
+  --bg-card: light-dark(#ffffff, #141720);
+  --bg-hover: light-dark(#eef2f7, #1b202c);
+  --bg-input: light-dark(#f1f5f9, #0b0d12);
+  --surface-subtle: light-dark(rgb(15 23 42 / 0.025), rgb(255 255 255 / 0.02));
+  --surface-soft: light-dark(rgb(15 23 42 / 0.045), rgb(255 255 255 / 0.04));
+  --surface-hover: light-dark(rgb(15 23 42 / 0.075), rgb(255 255 255 / 0.06));
+  --border: light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.08));
+  --border-strong: light-dark(rgb(15 23 42 / 0.18), rgb(255 255 255 / 0.15));
+  --text: light-dark(#0f172a, #f1f5f9);
+  --text-strong: light-dark(#020617, #f8fafc);
+  --text-muted: light-dark(#475569, #94a3b8);
+  --text-subtle: light-dark(#64748b, #64748b);
+  --accent: light-dark(#2563eb, #3b82f6);
+  --accent-bright: light-dark(#0284c7, #38bdf8);
+  --accent-hover: light-dark(#1d4ed8, #60a5fa);
+  --accent-soft: light-dark(rgb(2 132 199 / 0.1), rgb(56 189 248 / 0.13));
   --playhead: #f43f5e;
   --ok: #10b981;
-  --ok-soft: rgb(16 185 129 / 0.14);
-  --warn: #f59e0b;
-  --warn-soft: rgb(245 158 11 / 0.14);
+  --ok-text: light-dark(#047857, #34d399);
+  --ok-toast-text: light-dark(#065f46, #a7f3d0);
+  --ok-soft: light-dark(rgb(16 185 129 / 0.12), rgb(16 185 129 / 0.14));
+  --warn: light-dark(#d97706, #f59e0b);
+  --warn-badge-text: light-dark(#92400e, #fde68a);
+  --warn-soft: light-dark(rgb(245 158 11 / 0.14), rgb(245 158 11 / 0.14));
   --danger: #ef4444;
-  --danger-soft: rgb(239 68 68 / 0.14);
+  --danger-text: light-dark(#b91c1c, #fca5a5);
+  --danger-toast-text: light-dark(#991b1b, #fecaca);
+  --danger-soft: light-dark(rgb(239 68 68 / 0.1), rgb(239 68 68 / 0.14));
+  --trans-text: light-dark(#0369a1, #bae6fd);
+  --ai-btn-hover-text: light-dark(#0369a1, #e0f2fe);
+  --ai-btn-active-text: light-dark(#047857, #6ee7b7);
+  --ai-btn-active-hover-text: light-dark(#065f46, #a7f3d0);
+  --seg-active-bg: light-dark(#ffffff, #1f2636);
+  --seg-active-shadow: light-dark(
+    0 1px 3px rgb(15 23 42 / 0.12),
+    0 1px 3px rgb(0 0 0 / 0.45)
+  );
+  --btn-disabled-bg: light-dark(#e2e8f0, #1b2230);
+  --wave-bg: light-dark(#f8fafc, #07080b);
+  --progress-track: light-dark(#e2e8f0, #07080b);
+  --empty-bg: light-dark(#f8fafc, #0b0d11);
+  --empty-drag-bg: light-dark(#eff6ff, #0c121b);
+  --empty-dot: light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.055));
+  --backdrop: light-dark(rgb(15 23 42 / 0.36), rgb(4 6 10 / 0.76));
   --radius-sm: 7px;
   --radius: 10px;
   --radius-lg: 14px;
-  --scrollbar-thumb: rgb(255 255 255 / 0.16);
+  --scrollbar-thumb: light-dark(rgb(15 23 42 / 0.22), rgb(255 255 255 / 0.16));
   --scrollbar-track: transparent;
-  --shadow-lg: 0 28px 72px rgb(0 0 0 / 0.65);
+  --shadow-lg: light-dark(
+    0 24px 60px rgb(15 23 42 / 0.18),
+    0 28px 72px rgb(0 0 0 / 0.65)
+  );
 
   accent-color: var(--accent-bright);
 }
@@ -126,7 +162,7 @@ textarea {
   font-size: 14.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: var(--text-strong);
 }
 
 .brand-divider {
@@ -157,7 +193,7 @@ textarea {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-muted);
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-soft);
   border: 1px solid var(--border);
   margin-right: 4px;
 }
@@ -191,7 +227,7 @@ textarea {
 }
 
 .topbar-btn:hover {
-  background: rgb(255 255 255 / 0.06);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
@@ -353,12 +389,10 @@ textarea {
 }
 
 .seg-btn.active {
-  background: #1f2636;
-  color: #f8fafc;
+  background: var(--seg-active-bg);
+  color: var(--text-strong);
   font-weight: 600;
-  box-shadow:
-    0 1px 3px rgb(0 0 0 / 0.45),
-    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  box-shadow: var(--seg-active-shadow);
 }
 
 .select-input,
@@ -393,7 +427,7 @@ textarea {
 }
 
 .field-hint.ok {
-  color: #34d399;
+  color: var(--ok-text);
 }
 
 /* Buttons */
@@ -429,7 +463,7 @@ textarea {
 }
 
 .btn-ghost {
-  background: rgb(255 255 255 / 0.02);
+  background: var(--surface-subtle);
   border-color: var(--border);
   padding: 6px 10px;
   font-size: 12px;
@@ -437,7 +471,7 @@ textarea {
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.06);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
@@ -459,7 +493,7 @@ textarea {
 }
 
 .btn-primary:disabled {
-  background: #1b2230;
+  background: var(--btn-disabled-bg);
   border-color: var(--border);
   color: var(--text-subtle);
   box-shadow: none;
@@ -469,7 +503,7 @@ textarea {
 .btn-danger {
   background: var(--danger-soft);
   border-color: rgb(239 68 68 / 0.35);
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 
 .btn-danger:hover:not(:disabled) {
@@ -489,7 +523,7 @@ textarea {
 }
 
 .btn-icon:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.08);
+  background: var(--surface-hover);
   color: var(--text);
 }
 
@@ -512,11 +546,11 @@ progress.app-progress {
   width: 100%;
   height: 6px;
   --progress-bar-radius: 1e5px;
-  --progress-bar-track: #07080b;
+  --progress-bar-track: var(--progress-track);
   --progress-bar-fill: linear-gradient(90deg, #3b82f6, #38bdf8);
   border-radius: var(--progress-bar-radius);
   background: var(--progress-bar-track);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  box-shadow: inset 0 1px 2px light-dark(rgb(15 23 42 / 0.1), rgb(0 0 0 / 0.5));
   container-type: inline-size;
   --progress-bar-indeterminate-size: 30%;
   --progress-bar-indeterminate-animation-duration: 1.5s;
@@ -602,13 +636,13 @@ progress.app-progress:indeterminate {
 .toast-banner.error {
   border-color: rgb(239 68 68 / 0.35);
   background: var(--danger-soft);
-  color: #fecaca;
+  color: var(--danger-toast-text);
 }
 
 .toast-banner.success {
   border-color: rgb(16 185 129 / 0.3);
   background: var(--ok-soft);
-  color: #a7f3d0;
+  color: var(--ok-toast-text);
 }
 
 /* Main Stage */
@@ -633,10 +667,10 @@ progress.app-progress:indeterminate {
   text-align: center;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  background-color: #0b0d11;
+  background-color: var(--empty-bg);
   background-image:
     radial-gradient(560px 320px at 50% 44%, rgb(56 189 248 / 0.08), transparent 72%),
-    radial-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px);
+    radial-gradient(var(--empty-dot) 1px, transparent 1px);
   background-size: 100% 100%, 24px 24px;
   padding: 40px 24px;
   transition: border-color 0.16s, background-color 0.16s, box-shadow 0.16s;
@@ -644,7 +678,7 @@ progress.app-progress:indeterminate {
 
 .empty-stage.dragging {
   border-color: var(--accent-bright);
-  background-color: #0c121b;
+  background-color: var(--empty-drag-bg);
   box-shadow: inset 0 0 0 1px rgb(56 189 248 / 0.35);
 }
 
@@ -653,7 +687,7 @@ progress.app-progress:indeterminate {
   font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: var(--text-strong);
 }
 
 .empty-desc {
@@ -683,7 +717,7 @@ progress.app-progress:indeterminate {
   padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: rgb(255 255 255 / 0.03);
+  background: var(--surface-soft);
   font-size: 11px;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   color: var(--text-subtle);
@@ -794,7 +828,7 @@ progress.app-progress:indeterminate {
   height: 110px;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #07080b;
+  background: var(--wave-bg);
   border: 1px solid var(--border);
   cursor: crosshair;
 }
@@ -837,14 +871,14 @@ progress.app-progress:indeterminate {
 .stat-pill {
   font-size: 11.5px;
   color: var(--text-muted);
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-soft);
   border: 1px solid var(--border);
   padding: 2px 9px;
   border-radius: 999px;
 }
 
 .stat-pill.good {
-  color: #34d399;
+  color: var(--ok-text);
   border-color: rgb(16 185 129 / 0.28);
   background: var(--ok-soft);
 }
@@ -897,7 +931,7 @@ progress.app-progress:indeterminate {
   gap: 8px;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background: rgb(255 255 255 / 0.015);
+  background: var(--surface-subtle);
   border: 1px solid transparent;
   transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
@@ -944,8 +978,8 @@ progress.app-progress:indeterminate {
   border-radius: 4px;
   font-size: 10.5px;
   font-weight: 500;
-  color: #34d399;
-  background: rgb(16 185 129 / 0.14);
+  color: var(--ok-text);
+  background: var(--ok-soft);
   border: 1px solid rgb(16 185 129 / 0.28);
 }
 
@@ -963,7 +997,7 @@ progress.app-progress:indeterminate {
   padding: 1px 7px;
   border-radius: 4px;
   border: 1px solid var(--border);
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-soft);
   color: var(--text-muted);
   font-size: 11px;
   cursor: pointer;
@@ -971,7 +1005,7 @@ progress.app-progress:indeterminate {
 }
 
 .sub-diff-revert:hover {
-  color: #fde68a;
+  color: var(--warn-badge-text);
   border-color: rgb(245 158 11 / 0.45);
   background: rgb(245 158 11 / 0.12);
 }
@@ -1024,7 +1058,7 @@ progress.app-progress:indeterminate {
 
 .nudge-btn:hover {
   border-color: var(--accent-bright);
-  color: #fff;
+  color: var(--text-strong);
 }
 
 .time-val {
@@ -1041,7 +1075,7 @@ progress.app-progress:indeterminate {
   text-align: center;
   padding: 2px 4px;
   border-radius: 5px;
-  background: rgb(255 255 255 / 0.03);
+  background: var(--surface-soft);
 }
 
 .sub-dur.warn {
@@ -1082,7 +1116,7 @@ progress.app-progress:indeterminate {
   border: 1px solid transparent;
   border-radius: 6px;
   padding: 3px 8px;
-  color: #bae6fd;
+  color: var(--trans-text);
   font-size: 12.5px;
   outline: none;
 }
@@ -1103,7 +1137,7 @@ progress.app-progress:indeterminate {
   padding: 4px 9px;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-soft);
   color: var(--text);
   font-size: 11.5px;
   font-weight: 500;
@@ -1115,19 +1149,19 @@ progress.app-progress:indeterminate {
 .subtitle-ai-btn:hover:not(:disabled) {
   background: var(--accent-soft);
   border-color: rgb(56 189 248 / 0.4);
-  color: #e0f2fe;
+  color: var(--ai-btn-hover-text);
 }
 
 .subtitle-ai-btn.active {
   background: rgb(16 185 129 / 0.16);
   border-color: rgb(16 185 129 / 0.48);
-  color: #6ee7b7;
+  color: var(--ai-btn-active-text);
 }
 
 .subtitle-ai-btn.active:hover:not(:disabled) {
   background: rgb(16 185 129 / 0.24);
   border-color: rgb(16 185 129 / 0.6);
-  color: #a7f3d0;
+  color: var(--ai-btn-active-hover-text);
 }
 
 .subtitle-ai-btn:disabled {
@@ -1155,7 +1189,7 @@ progress.app-progress:indeterminate {
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: rgb(255 255 255 / 0.03);
+  background: var(--surface-soft);
   color: var(--text-muted);
   font-size: 11px;
   cursor: pointer;
@@ -1221,7 +1255,7 @@ dialog.app-dialog:modal {
 }
 
 dialog.app-dialog::backdrop {
-  background: rgb(4 6 10 / 0.76);
+  background: var(--backdrop);
   backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -1298,7 +1332,7 @@ dialog.app-dialog::backdrop {
   font-size: 10.5px;
   padding: 1.5px 7px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.04);
+  background: var(--surface-soft);
   border: 1px solid var(--border);
   color: var(--text-muted);
   font-weight: 500;
@@ -1307,7 +1341,7 @@ dialog.app-dialog::backdrop {
 .tag.ok {
   background: var(--ok-soft);
   border-color: rgb(16 185 129 / 0.28);
-  color: #34d399;
+  color: var(--ok-text);
 }
 
 .tag.accent {
@@ -1320,6 +1354,143 @@ dialog.app-dialog::backdrop {
   background: var(--warn-soft);
   border-color: rgb(245 158 11 / 0.3);
   color: var(--warn);
+}
+
+.tag.muted {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--text-subtle);
+}
+
+.model-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.model-row.optional {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+.model-row.optional:hover {
+  opacity: 1;
+}
+
+.model-row.ready {
+  border-color: light-dark(rgb(16 185 129 / 0.45), rgb(52 211 153 / 0.35));
+}
+
+/* First-run onboarding guide dialog */
+dialog.onboarding-dialog {
+  width: min(620px, calc(100vw - 40px));
+}
+
+.onboarding-step {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.onboarding-step-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.onboarding-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid rgb(56 189 248 / 0.38);
+  color: var(--accent-bright);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.onboarding-step-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.onboarding-lang-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.onboarding-lang-row {
+  display: grid;
+  grid-template-columns: 126px 18px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.onboarding-lang-label {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.onboarding-lang-arrow {
+  color: var(--accent-bright);
+  text-align: center;
+}
+
+.onboarding-lang-model {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onboarding-bullets {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.onboarding-bullets strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onboarding-step code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.onboarding-foot {
+  justify-content: space-between;
+}
+
+.onboarding-foot-hint {
+  font-size: 11.5px;
+  color: var(--text-subtle);
 }
 
 .path-row {
@@ -1384,7 +1555,7 @@ dialog.app-dialog::backdrop {
   font-size: 11.5px;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border);
-  background: rgb(255 255 255 / 0.02);
+  background: var(--surface-subtle);
 }
 
 .queue-list {

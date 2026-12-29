@@ -18,6 +18,7 @@ import type {
   Qwen3SidecarStatus,
   SubtitleAlignMode,
   SubtitleSegment,
+  ThemeMode,
 } from '../core/types';
 import type { PipelineRunOutput } from '../core/pipeline';
 import type { WaveformPeaksResult } from '../core/wav-chunker';
@@ -38,6 +39,7 @@ export interface AutoSubApi {
   getFilePath: (file: File) => string;
   getSettings: () => Promise<AppSettings>;
   saveSettings: (next: AppSettings) => Promise<AppSettings>;
+  setTheme: (theme: ThemeMode) => Promise<void>;
   getQwen3Status: () => Promise<Qwen3SidecarStatus>;
   getFunAsrStatus: () => Promise<FunAsrStatus>;
   installEngine: (engine: ManagedEngineId) => Promise<{ ok: boolean }>;
@@ -137,6 +139,7 @@ const api: AutoSubApi = {
   getFilePath: (file) => webUtils.getPathForFile(file),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (next) => ipcRenderer.invoke('settings:save', next),
+  setTheme: (theme) => ipcRenderer.invoke('ui:setTheme', theme),
   getQwen3Status: () => ipcRenderer.invoke('qwen3:status'),
   getFunAsrStatus: () => ipcRenderer.invoke('funasr:status'),
   installEngine: (engine) => ipcRenderer.invoke('engines:install', engine),

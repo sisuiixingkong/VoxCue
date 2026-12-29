@@ -398,6 +398,7 @@ export async function installManagedEngine(
     PIP_CACHE_DIR: uvCacheDir,
     TMP: tmpDir,
     TEMP: tmpDir,
+    PYTHONUTF8: '1',
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
     DISABLE_MODEL_SOURCE_CHECK: 'True',

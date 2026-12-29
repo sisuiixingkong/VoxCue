@@ -6,6 +6,7 @@ import type {
   LlmTargetLang,
   ModelCatalogItem,
   Qwen3SidecarStatus,
+  ThemeMode,
 } from '../../core/types';
 import type { AlignerInfo } from '../../electron/preload';
 
@@ -28,6 +29,7 @@ interface SettingsDialogProps {
   aligners: AlignerInfo[];
   qwen3Status: Qwen3SidecarStatus | null;
   funasrStatus: FunAsrStatus | null;
+  systemDark?: boolean;
   onClose: () => void;
   onSave: (next: AppSettings) => Promise<void>;
 }
@@ -38,6 +40,7 @@ export default function SettingsDialog({
   aligners,
   qwen3Status,
   funasrStatus,
+  systemDark = true,
   onClose,
   onSave,
 }: SettingsDialogProps) {
@@ -145,6 +148,31 @@ export default function SettingsDialog({
       </div>
 
       <div className="dialog-body scroller">
+        <div className="step-card">
+          <p className="section-heading">界面外观</p>
+          <div className="segmented">
+            {(
+              [
+                { value: 'system', label: `跟随系统（${systemDark ? '深色' : '浅色'}）` },
+                { value: 'light', label: '浅色' },
+                { value: 'dark', label: '深色' },
+              ] as Array<{ value: ThemeMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`seg-btn ${(draft.theme ?? 'system') === opt.value ? 'active' : ''}`}
+                onClick={() => setDraft((prev) => ({ ...prev, theme: opt.value }))}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="field-hint">
+            也可随时在右上角一键切换深色 / 浅色界面。
+          </div>
+        </div>
+
         <div className="plugin-card selected">
           <div className="model-row-top">
             <div>

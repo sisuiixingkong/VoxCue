@@ -72,43 +72,61 @@ export interface RunAsrOptions {
 
 const CORE_MODEL_META: Record<
   string,
-  { displayName: string; role: string; license: string; recommended?: boolean }
+  {
+    displayName: string;
+    role: string;
+    license: string;
+    recommended?: boolean;
+    tier: 'primary' | 'optional';
+    badge?: string;
+  }
 > = {
   'haas-ja-v1.5': {
     displayName: '日语主力（Haas-ja v1.5）',
-    role: '动漫/影视对白首选，实测 99.2% 覆盖率，几乎零幻觉',
+    role: '日漫 / 日剧对白听写必装，实测 99.2% 覆盖率，几乎零幻觉',
     license: 'Apache-2.0',
-    recommended: true,
-  },
-  'parakeet-tdt-0.6b-v3': {
-    displayName: '英语主力（Parakeet-TDT v3）',
-    role: '英语及 25 种欧洲语言极速识别，自带标点与时间戳',
-    license: 'CC-BY-4.0',
+    tier: 'primary',
+    badge: '日漫/日剧必装',
     recommended: true,
   },
   'qwen3-asr-0.6b': {
     displayName: '中文/多语主力（Qwen3-ASR 0.6B）',
-    role: '国语/粤语、中英日混说及 30 种语言高精度识别',
+    role: '国语 / 粤语、中英日混说及 30 种语言听写必装',
     license: 'Apache-2.0',
+    tier: 'primary',
+    badge: '国语/混说必装',
+    recommended: true,
+  },
+  'parakeet-tdt-0.6b-v3': {
+    displayName: '英语主力（Parakeet-TDT v3）',
+    role: '英美剧及 25 种欧洲语言极速听写必装，自带标点与时间戳',
+    license: 'CC-BY-4.0',
+    tier: 'primary',
+    badge: '英美剧必装',
     recommended: true,
   },
   'silero-vad': {
-    displayName: '人声静音检测（Silero VAD）',
-    role: '纯人声播客/会议模式专用切分（仅 1.2 MB）',
+    displayName: '人声静音检测（Silero VAD）（一般不用）',
+    role: '仅「纯人声播客/会议模式」需要，普通影视与动漫打轴无需下载（1.2 MB）',
     license: 'MIT',
-    recommended: true,
+    tier: 'optional',
+    badge: '仅播客模式',
+    recommended: false,
   },
   'haas-ja-v1.0-dialogue': {
-    displayName: '日语客服对话版（Haas-ja v1.0-dialogue）',
-    role: '降噪极强，适合播客/采访（动漫短感叹词推荐用 v1.5）',
+    displayName: '日语客服对话版（Haas-ja v1.0-dialogue）（一般不用）',
+    role: '降噪极强，仅适合播客/访谈；动漫与日剧请用上方 Haas-ja v1.5',
     license: 'Apache-2.0',
+    tier: 'optional',
+    badge: '备选 · 访谈',
+    recommended: false,
   },
 };
 
 const CORE_MODEL_ORDER = [
   'haas-ja-v1.5',
-  'parakeet-tdt-0.6b-v3',
   'qwen3-asr-0.6b',
+  'parakeet-tdt-0.6b-v3',
   'silero-vad',
   'haas-ja-v1.0-dialogue',
 ];
@@ -582,6 +600,8 @@ export async function listSpeechModels(
       partialBytes: file.partial ?? 0,
       path: file.path,
       recommended: meta?.recommended,
+      tier: meta?.tier,
+      badge: meta?.badge,
     });
   }
 
@@ -1035,6 +1055,7 @@ export async function runFunAsrZh(options: RunAsrOptions): Promise<AsrResult> {
     TMP: options.storage.cacheDir,
     TEMP: options.storage.cacheDir,
     DISABLE_MODEL_SOURCE_CHECK: 'True',
+    PYTHONUTF8: '1',
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
   };

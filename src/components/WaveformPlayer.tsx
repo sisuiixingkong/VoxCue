@@ -12,6 +12,7 @@ interface WaveformPlayerProps {
   audioRef: React.RefObject<HTMLAudioElement>;
   currentTime: number;
   isPlaying: boolean;
+  resolvedTheme?: 'light' | 'dark';
   onSeek: (timeSec: number) => void;
   onTogglePlay: () => void;
   onJumpPrev: () => void;
@@ -41,6 +42,7 @@ export default function WaveformPlayer({
   audioRef,
   currentTime,
   isPlaying,
+  resolvedTheme = 'dark',
   onSeek,
   onTogglePlay,
   onJumpPrev,
@@ -132,15 +134,16 @@ export default function WaveformPlayer({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
+    const isLight = resolvedTheme === 'light';
     const rulerH = 20;
     const waveTop = rulerH;
     const waveH = Math.max(24, height - rulerH);
     const midY = waveTop + waveH / 2;
 
     // Top time ruler strip
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.035)' : 'rgba(255, 255, 255, 0.025)';
     ctx.fillRect(0, 0, width, rulerH);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.07)';
     ctx.fillRect(0, rulerH - 1, width, 1);
 
     const tickCandidates = [5, 10, 15, 30, 60, 120, 300, 600, 900];
@@ -151,10 +154,12 @@ export default function WaveformPlayer({
 
     ctx.font = '10px ui-monospace, "Cascadia Mono", Consolas, monospace';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+    const tickTextColor = isLight ? 'rgba(71, 85, 105, 0.85)' : 'rgba(148, 163, 184, 0.65)';
+    const tickMarkColor = isLight ? 'rgba(15, 23, 42, 0.2)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.fillStyle = tickTextColor;
     for (let t = 0; t <= effectiveDuration; t += tickStepSec) {
       const x = (t / effectiveDuration) * width;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillStyle = tickMarkColor;
       ctx.fillRect(x, rulerH - 6, 1, 6);
       if (x < width - 38) {
         const mm = Math.floor(t / 60);
@@ -163,7 +168,7 @@ export default function WaveformPlayer({
           mm >= 60
             ? `${Math.floor(mm / 60)}:${String(mm % 60).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
             : `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+        ctx.fillStyle = tickTextColor;
         ctx.fillText(label, x + 4, rulerH / 2 - 1);
       }
     }
@@ -174,20 +179,20 @@ export default function WaveformPlayer({
       const x1 = (s.start / effectiveDuration) * width;
       const x2 = Math.max(x1 + 1.5, (s.end / effectiveDuration) * width);
       if (i === activeIndex) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.16)' : 'rgba(56, 189, 248, 0.22)';
         ctx.fillRect(x1, waveTop, x2 - x1, waveH);
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
         ctx.fillRect(x1, height - 3, x2 - x1, 3);
       } else {
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
+        ctx.fillStyle = isLight ? 'rgba(37, 99, 235, 0.08)' : 'rgba(59, 130, 246, 0.08)';
         ctx.fillRect(x1, waveTop, x2 - x1, waveH);
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.45)';
+        ctx.fillStyle = isLight ? 'rgba(37, 99, 235, 0.45)' : 'rgba(59, 130, 246, 0.45)';
         ctx.fillRect(x1, height - 2, x2 - x1, 2);
       }
     }
 
     // Center hairline
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.1)' : 'rgba(255, 255, 255, 0.06)';
     ctx.fillRect(0, midY, width, 1);
 
     // Waveform bars with cyan-to-indigo gradient for played region
@@ -198,9 +203,16 @@ export default function WaveformPlayer({
       const playX = (currentTime / effectiveDuration) * width;
 
       const playedGrad = ctx.createLinearGradient(0, waveTop, 0, height);
-      playedGrad.addColorStop(0, '#38bdf8');
-      playedGrad.addColorStop(0.5, '#60a5fa');
-      playedGrad.addColorStop(1, '#6366f1');
+      if (isLight) {
+        playedGrad.addColorStop(0, '#0284c7');
+        playedGrad.addColorStop(0.5, '#2563eb');
+        playedGrad.addColorStop(1, '#4f46e5');
+      } else {
+        playedGrad.addColorStop(0, '#38bdf8');
+        playedGrad.addColorStop(0.5, '#60a5fa');
+        playedGrad.addColorStop(1, '#6366f1');
+      }
+      const unplayedColor = isLight ? '#cbd5e1' : '#2c3446';
 
       for (let i = 0; i < barCount; i++) {
         const idx = Math.floor(i * step);
@@ -209,7 +221,7 @@ export default function WaveformPlayer({
         const x = i * barWidth;
         const y = midY - barH / 2;
         const w = Math.max(1.2, barWidth - 1);
-        ctx.fillStyle = x <= playX ? playedGrad : '#2c3446';
+        ctx.fillStyle = x <= playX ? playedGrad : unplayedColor;
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
           ctx.roundRect(x, y, w, barH, Math.min(1.5, w / 2));
@@ -230,7 +242,7 @@ export default function WaveformPlayer({
     ctx.lineTo(headX, 7);
     ctx.closePath();
     ctx.fill();
-  }, [peaks, segments, activeIndex, currentTime, effectiveDuration, wrapSize]);
+  }, [peaks, segments, activeIndex, currentTime, effectiveDuration, wrapSize, resolvedTheme]);
 
   const seekByClientX = (clientX: number) => {
     const wrap = wrapRef.current;

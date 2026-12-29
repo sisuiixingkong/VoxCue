@@ -7,10 +7,13 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  HelpCircle,
   Loader2,
+  Moon,
   Play,
   Settings,
   SlidersHorizontal,
+  Sun,
   Upload,
   Volume2,
   X,
@@ -32,10 +35,12 @@ import type {
   ProgressEvent,
   Qwen3SidecarStatus,
   SubtitleSegment,
+  ThemeMode,
 } from '../core/types';
 import { DEFAULT_APP_SETTINGS } from '../core/types';
 import type { AlignerInfo } from '../electron/preload';
 import ModelManagerDialog from './components/ModelManagerDialog';
+import OnboardingDialog from './components/OnboardingDialog';
 import SettingsDialog from './components/SettingsDialog';
 import SubtitleList from './components/SubtitleList';
 import WaveformPlayer from './components/WaveformPlayer';
@@ -199,6 +204,42 @@ export default function App() {
 
   const [modelsOpen, setModelsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const themeMode: ThemeMode = settings.theme ?? 'system';
+  const resolvedTheme: 'light' | 'dark' =
+    themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      meta.content = themeMode === 'system' ? 'light dark' : themeMode;
+    }
+    try {
+      if (themeMode === 'light' || themeMode === 'dark') {
+        localStorage.setItem('voxcue_theme', themeMode);
+      } else {
+        localStorage.removeItem('voxcue_theme');
+      }
+    } catch {
+      // ignore storage errors
+    }
+    void window.autosub.setTheme(themeMode);
+  }, [themeMode, settingsLoaded]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const batchCancelRef = useRef(false);
@@ -238,8 +279,12 @@ export default function App() {
           window.autosub.listDevices(),
         ]);
         setSettings(loadedSettings);
+        setSettingsLoaded(true);
         setChunkingMode(loadedSettings.defaultChunking);
         setDevices(devList);
+        if (!loadedSettings.onboardingDismissed) {
+          setOnboardingOpen(true);
+        }
         await refreshAligners();
       } catch (err) {
         setNotice({ type: 'err', text: String(err instanceof Error ? err.message : err) });
@@ -295,6 +340,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
+      if (modelsOpen || settingsOpen || onboardingOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       if (!wavPath) return;
@@ -306,7 +352,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [wavPath]);
+  }, [wavPath, modelsOpen, settingsOpen, onboardingOpen]);
 
   const activeIndex = useMemo(
     () => findActiveSegmentIndex(segments, currentTime),
@@ -376,7 +422,7 @@ export default function App() {
       return `当前组合：${asrLabel} 听写${prefix} + nyra 精对齐`;
     }
     return `当前组合：${asrLabel} 听写${prefix}（极速直通）`;
-  }, [isCrossLingual, language, queue.length, qwen3Ready, scriptInfo, settings.alignerId, settings.asrModelOverride, settings.cloudAsr]);
+  }, [isCrossLingual, language, queue.length, qwen3Ready, scriptInfo, settings.alignerId, settings.asrModelOverride, settings.cloudAsr, settings.crossLingualUseLlm, settings.llm]);
 
   const clearStage = () => {
     stageLoadSeqRef.current += 1;
@@ -1173,6 +1219,29 @@ export default function App() {
     });
   };
 
+  const handleDismissOnboarding = () => {
+    setOnboardingOpen(false);
+    if (!settings.onboardingDismissed) {
+      void handleSaveSettings({ ...settings, onboardingDismissed: true });
+    }
+  };
+
+  const handleOnboardingGoModels = () => {
+    setOnboardingOpen(false);
+    if (!settings.onboardingDismissed) {
+      void handleSaveSettings({ ...settings, onboardingDismissed: true });
+    }
+    setModelsOpen(true);
+  };
+
+  const handleToggleTheme = () => {
+    if (!settingsLoaded) return;
+    const target: 'light' | 'dark' = resolvedTheme === 'dark' ? 'light' : 'dark';
+    const systemScheme: 'light' | 'dark' = systemDark ? 'dark' : 'light';
+    const nextMode: ThemeMode = target === systemScheme ? 'system' : target;
+    void handleSaveSettings({ ...settings, theme: nextMode });
+  };
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -1197,6 +1266,19 @@ export default function App() {
                 : gpuDevice.label.replace('NVIDIA GeForce ', '')}
             </span>
           )}
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={handleToggleTheme}
+            title={resolvedTheme === 'dark' ? '切换到浅色界面' : '切换到深色界面'}
+            aria-label={resolvedTheme === 'dark' ? '切换到浅色界面' : '切换到深色界面'}
+          >
+            {resolvedTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            {resolvedTheme === 'dark' ? '浅色' : '深色'}
+          </button>
+          <button type="button" className="topbar-btn" onClick={() => setOnboardingOpen(true)}>
+            <HelpCircle size={14} /> 指南
+          </button>
           <button type="button" className="topbar-btn" onClick={() => setModelsOpen(true)}>
             <HardDrive size={14} /> 模型
           </button>
@@ -1661,6 +1743,7 @@ export default function App() {
                   audioRef={audioRef}
                   currentTime={currentTime}
                   isPlaying={isPlaying}
+                  resolvedTheme={resolvedTheme}
                   onSeek={handleSeek}
                   onTogglePlay={handleTogglePlay}
                   onJumpPrev={handleJumpPrev}
@@ -1697,6 +1780,12 @@ export default function App() {
         </main>
       </div>
 
+      <OnboardingDialog
+        open={onboardingOpen}
+        onDismiss={handleDismissOnboarding}
+        onGoToModels={handleOnboardingGoModels}
+      />
+
       <ModelManagerDialog
         open={modelsOpen}
         settings={settings}
@@ -1715,6 +1804,7 @@ export default function App() {
         aligners={aligners}
         qwen3Status={qwen3Status}
         funasrStatus={funasrStatus}
+        systemDark={systemDark}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
       />

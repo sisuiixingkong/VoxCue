@@ -183,6 +183,102 @@ export default function ModelManagerDialog({
     }
   };
 
+  const primaryModels = models.filter((m) => m.tier !== 'optional');
+  const optionalModels = models.filter((m) => m.tier === 'optional');
+
+  const renderCatalogModelRow = (m: ModelCatalogItem, isOptional = false) => {
+    const rawProgress = pullProgress[m.name];
+    const p = rawProgress && !rawProgress.done ? rawProgress : undefined;
+    const isPulling = pullingModel === m.name;
+    return (
+      <div key={m.name} className={`model-row ${isOptional ? 'optional' : ''}`}>
+        <div className="model-row-top">
+          <div>
+            <div className="model-name">
+              <span>{m.displayName}</span>
+              {m.fetched ? (
+                <span className="tag ok">已就绪</span>
+              ) : (
+                <span className="tag">未下载</span>
+              )}
+              {m.badge && (
+                <span className={`tag ${isOptional ? 'muted' : 'accent'}`}>{m.badge}</span>
+              )}
+              {!m.badge && m.recommended && <span className="tag accent">推荐</span>}
+              <span className="tag">{m.license}</span>
+            </div>
+            <div className="field-hint" style={{ marginTop: 4 }}>
+              {m.role} · 约 {m.sizeMB} MB（{m.type}）
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            {m.fetched ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                disabled={busyModel !== null || installingEngine !== null}
+                onClick={() => void handleRemove(m.name)}
+              >
+                <Trash2 size={13} /> 删除
+              </button>
+            ) : isPulling ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={cancelingModel === m.name}
+                onClick={() => {
+                  setCancelingModel(m.name);
+                  void window.autosub.cancelPull(m.name);
+                }}
+              >
+                {cancelingModel === m.name ? '正在取消…' : '取消'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ padding: '5px 9px', fontSize: 12 }}
+                  title="导入本地 .gguf 离线包"
+                  disabled={busyModel !== null || installingEngine !== null}
+                  onClick={() => void handleImportLocal(m.name)}
+                >
+                  <FolderInput size={13} /> 导入
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  disabled={busyModel !== null || installingEngine !== null}
+                  onClick={() => void handlePull(m.name)}
+                >
+                  <Download size={13} /> 下载
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {isPulling && (
+          <div className="progress-box">
+            <progress
+              className="app-progress"
+              value={p && p.percent > 0 ? p.percent : undefined}
+              max={100}
+              aria-label={`下载 ${m.displayName}`}
+            />
+            <div className="progress-meta" role="status" aria-live="polite">
+              <span className="progress-msg">{p?.message ?? '正在连接下载源…'}</span>
+              <span>{p?.percent ? `${p.percent}%` : ''}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -299,84 +395,40 @@ export default function ModelManagerDialog({
           </div>
         </div>
 
-        <div className="model-row" style={{ borderColor: funasrStatus?.installed ? 'rgb(52 211 153 / 0.35)' : undefined }}>
-          <div className="model-row-top">
-            <div>
-              <div className="model-name">
-                <span>中文极速备选引擎（FunASR Paraformer-zh）</span>
-                {funasrStatus?.installed ? (
-                  <span className="tag ok">
-                    <CheckCircle2 size={11} style={{ marginRight: 3, verticalAlign: '-1px' }} />
-                    已就绪
-                  </span>
-                ) : (
-                  <span className="tag warn">未安装</span>
-                )}
-                <span className="tag">MIT / Apache-2.0</span>
-              </div>
-              <div className="field-hint" style={{ marginTop: 4 }}>
-                存放位置：{funasrStatus?.modelDir ?? `${settings.modelDir}\\funasr`}（魔搭国内源免代理，与下方 Qwen3 共用独立环境且不占 C 盘）
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {installingEngine === 'funasr' ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={cancelingEngine === 'funasr'}
-                  onClick={() => {
-                    setCancelingEngine('funasr');
-                    void window.autosub.cancelEngineInstall('funasr');
-                  }}
-                >
-                  {cancelingEngine === 'funasr' ? '正在取消…' : '取消'}
-                </button>
-              ) : !funasrStatus?.installed ? (
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '5px 10px', fontSize: 12 }}
-                  disabled={busyModel !== null || installingEngine !== null}
-                  onClick={() => void handleInstallEngine('funasr')}
-                >
-                  <Download size={13} /> 一键安装
-                </button>
-              ) : null}
-            </div>
-          </div>
-          {installingEngine === 'funasr' && (
-            <div className="progress-box">
-              <progress
-                className="app-progress"
-                value={
-                  engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
-                    ? engineInstallProgress.funasr.percent
-                    : undefined
-                }
-                max={100}
-                aria-label="安装 FunASR Paraformer-zh"
-              />
-              <div className="progress-meta" role="status" aria-live="polite">
-                <span className="progress-msg">
-                  {engineInstallProgress.funasr && !engineInstallProgress.funasr.done
-                    ? engineInstallProgress.funasr.message
-                    : '正在准备安装环境…'}
-                </span>
-                <span>
-                  {engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
-                    ? `${engineInstallProgress.funasr.percent}%`
-                    : ''}
-                </span>
-              </div>
-            </div>
-          )}
+        {/* Group 1: Primary required ASR models */}
+        <div className="model-group-head">
+          <p className="section-heading" style={{ margin: 0 }}>
+            一、主力听写模型（必装 · 按视频语种任选 1 个即可）
+          </p>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={loading}
+            onClick={() => void refreshModels()}
+          >
+            <RefreshCw size={13} /> 刷新状态
+          </button>
         </div>
 
-        <div className="model-row" style={{ borderColor: qwen3Status?.installed ? 'rgb(52 211 153 / 0.35)' : undefined }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {primaryModels.map((m) => renderCatalogModelRow(m, false))}
+        </div>
+
+        {/* Group 2: Optional high-precision forced aligner */}
+        <div className="model-group-head">
+          <p className="section-heading" style={{ margin: 0 }}>
+            二、高精度精轴引擎（可选 · 追求逐字精轴或有独显再装）
+          </p>
+        </div>
+
+        <div
+          className={`model-row ${qwen3Status?.installed || qwen3Status?.running ? 'ready' : ''}`}
+        >
           <div className="model-row-top">
             <div>
               <div className="model-name">
                 <span>高精度精轴引擎（Qwen3-ForcedAligner-0.6B）</span>
+                <span className="tag accent">可选进阶</span>
                 {qwen3Status?.installed || qwen3Status?.running ? (
                   <span className="tag ok">
                     <CheckCircle2 size={11} style={{ marginRight: 3, verticalAlign: '-1px' }} />
@@ -388,6 +440,9 @@ export default function ModelManagerDialog({
                 <span className="tag">Apache-2.0</span>
               </div>
               <div className="field-hint" style={{ marginTop: 4 }}>
+                作用：把时间轴卡得更准（中/英/日逐字级精对齐，约 1.8 GB）。不装也能直接用「极速模式 + 切镜吸附」；有 N 卡或追求极致精轴再一键安装。
+              </div>
+              <div className="field-hint" style={{ marginTop: 2, opacity: 0.78 }}>
                 存放位置：{qwen3Status?.qwen3Dir ?? settings.qwen3Dir}（魔搭 ModelScope 免代理，无需手动安装 Python，打轴时自动启停）
               </div>
             </div>
@@ -445,110 +500,94 @@ export default function ModelManagerDialog({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {/* Group 3: Optional backup / specialized models */}
+        <div className="model-group-head">
           <p className="section-heading" style={{ margin: 0 }}>
-            内置开源商用安全语音模型（支持在线直连或离线导入）
+            三、备选 / 专用模型（新手一般不需要下载）
           </p>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={loading}
-            onClick={() => void refreshModels()}
-          >
-            <RefreshCw size={13} /> 刷新状态
-          </button>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {models.map((m) => {
-            const rawProgress = pullProgress[m.name];
-            const p = rawProgress && !rawProgress.done ? rawProgress : undefined;
-            const isPulling = pullingModel === m.name;
-            return (
-              <div key={m.name} className="model-row">
-                <div className="model-row-top">
-                  <div>
-                    <div className="model-name">
-                      <span>{m.displayName}</span>
-                      {m.fetched ? (
-                        <span className="tag ok">已就绪</span>
-                      ) : (
-                        <span className="tag">未下载</span>
-                      )}
-                      {m.recommended && <span className="tag accent">推荐</span>}
-                      <span className="tag">{m.license}</span>
-                    </div>
-                    <div className="field-hint" style={{ marginTop: 4 }}>
-                      {m.role} · 约 {m.sizeMB} MB（{m.type}）
-                    </div>
-                  </div>
+          {optionalModels.map((m) => renderCatalogModelRow(m, true))}
 
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {m.fetched ? (
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        style={{ padding: '5px 10px', fontSize: 12 }}
-                        disabled={busyModel !== null || installingEngine !== null}
-                        onClick={() => void handleRemove(m.name)}
-                      >
-                        <Trash2 size={13} /> 删除
-                      </button>
-                    ) : isPulling ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        disabled={cancelingModel === m.name}
-                        onClick={() => {
-                          setCancelingModel(m.name);
-                          void window.autosub.cancelPull(m.name);
-                        }}
-                      >
-                        {cancelingModel === m.name ? '正在取消…' : '取消'}
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          style={{ padding: '5px 9px', fontSize: 12 }}
-                          title="导入本地 .gguf 离线包"
-                          disabled={busyModel !== null || installingEngine !== null}
-                          onClick={() => void handleImportLocal(m.name)}
-                        >
-                          <FolderInput size={13} /> 导入
-                        </button>
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: '5px 10px', fontSize: 12 }}
-                          disabled={busyModel !== null || installingEngine !== null}
-                          onClick={() => void handlePull(m.name)}
-                        >
-                          <Download size={13} /> 下载
-                        </button>
-                      </>
-                    )}
-                  </div>
+          <div
+            className={`model-row optional ${funasrStatus?.installed ? 'ready' : ''}`}
+          >
+            <div className="model-row-top">
+              <div>
+                <div className="model-name">
+                  <span>中文备选听写引擎（FunASR Paraformer-zh）（一般不用）</span>
+                  <span className="tag muted">一般不用</span>
+                  {funasrStatus?.installed ? (
+                    <span className="tag ok">
+                      <CheckCircle2 size={11} style={{ marginRight: 3, verticalAlign: '-1px' }} />
+                      已就绪
+                    </span>
+                  ) : (
+                    <span className="tag">未安装</span>
+                  )}
+                  <span className="tag">MIT / Apache-2.0</span>
                 </div>
-
-                {isPulling && (
-                  <div className="progress-box">
-                    <progress
-                      className="app-progress"
-                      value={p && p.percent > 0 ? p.percent : undefined}
-                      max={100}
-                      aria-label={`下载 ${m.displayName}`}
-                    />
-                    <div className="progress-meta" role="status" aria-live="polite">
-                      <span className="progress-msg">{p?.message ?? '正在连接下载源…'}</span>
-                      <span>{p?.percent ? `${p.percent}%` : ''}</span>
-                    </div>
-                  </div>
-                )}
+                <div className="field-hint" style={{ marginTop: 4 }}>
+                  作用：中文国语备选听写引擎。上方已内置更好用的 Qwen3-ASR 0.6B，普通用户无需安装。
+                </div>
+                <div className="field-hint" style={{ marginTop: 2, opacity: 0.78 }}>
+                  存放位置：{funasrStatus?.modelDir ?? `${settings.modelDir}\\funasr`}（魔搭国内源免代理，与 Qwen3 共用独立环境且不占 C 盘）
+                </div>
               </div>
-            );
-          })}
+              <div style={{ display: 'flex', gap: 6 }}>
+                {installingEngine === 'funasr' ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={cancelingEngine === 'funasr'}
+                    onClick={() => {
+                      setCancelingEngine('funasr');
+                      void window.autosub.cancelEngineInstall('funasr');
+                    }}
+                  >
+                    {cancelingEngine === 'funasr' ? '正在取消…' : '取消'}
+                  </button>
+                ) : !funasrStatus?.installed ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    disabled={busyModel !== null || installingEngine !== null}
+                    onClick={() => void handleInstallEngine('funasr')}
+                  >
+                    <Download size={13} /> 安装备选
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {installingEngine === 'funasr' && (
+              <div className="progress-box">
+                <progress
+                  className="app-progress"
+                  value={
+                    engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
+                      ? engineInstallProgress.funasr.percent
+                      : undefined
+                  }
+                  max={100}
+                  aria-label="安装 FunASR Paraformer-zh"
+                />
+                <div className="progress-meta" role="status" aria-live="polite">
+                  <span className="progress-msg">
+                    {engineInstallProgress.funasr && !engineInstallProgress.funasr.done
+                      ? engineInstallProgress.funasr.message
+                      : '正在准备安装环境…'}
+                  </span>
+                  <span>
+                    {engineInstallProgress.funasr && !engineInstallProgress.funasr.done && engineInstallProgress.funasr.percent > 0
+                      ? `${engineInstallProgress.funasr.percent}%`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
